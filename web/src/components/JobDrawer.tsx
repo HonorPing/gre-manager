@@ -18,9 +18,10 @@ export function JobDrawer({ jobs }: { jobs: JobController }) {
   const { t } = useI18n();
   const active = jobs.active;
   const [follow, setFollow] = useState(true);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [now, setNow] = useState(() => Date.now());
   const logRef = useRef<HTMLPreElement | null>(null);
+  const boxRef = useRef<HTMLElement | null>(null);
 
   const running = Boolean(active && (active.run.job.status === "running" || active.run.job.status === "queued"));
 
@@ -33,7 +34,15 @@ export function JobDrawer({ jobs }: { jobs: JobController }) {
   useEffect(() => {
     if (!active) return;
     setFollow(true);
-    setOpen(false);
+    setOpen(true);
+  }, [active?.run.job.id]);
+
+  // The log now lives at the end of the page rather than floating over it, so a
+  // run started from a long page would otherwise be off-screen.
+  useEffect(() => {
+    if (!active) return;
+    const el = boxRef.current;
+    if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [active?.run.job.id]);
 
   useEffect(() => {
@@ -44,15 +53,16 @@ export function JobDrawer({ jobs }: { jobs: JobController }) {
   if (!active) {
     if (!jobs.error) return null;
     return (
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-signal-danger/40 bg-[#1B1114]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1240px] items-start gap-2 px-4 py-2.5 text-sm text-[#FFC9CB]">
-          <Icon name="alert" size={15} className="mt-0.5 shrink-0 text-signal-danger" />
-          <span className="min-w-0 flex-1 break-words">{jobs.error}</span>
-          <button type="button" className="btn-ghost !min-h-0 !py-1 !text-xs" onClick={jobs.dismissError}>
-            {t("close")}
-          </button>
-        </div>
-      </div>
+      <section
+        role="alert"
+        className="card mt-4 flex items-start gap-2 border border-signal-danger/40 bg-[#1B1114] px-4 py-2.5 text-sm text-[#FFC9CB]"
+      >
+        <Icon name="alert" size={15} className="mt-0.5 shrink-0 text-signal-danger" />
+        <span className="min-w-0 flex-1 break-words">{jobs.error}</span>
+        <button type="button" className="btn-ghost !min-h-0 !py-1 !text-xs" onClick={jobs.dismissError}>
+          {t("close")}
+        </button>
+      </section>
     );
   }
 
@@ -77,20 +87,21 @@ export function JobDrawer({ jobs }: { jobs: JobController }) {
             : t("job_running");
   const border =
     tone === "good"
-      ? "border-t-brand-500/50"
+      ? "border-s-brand-500/60"
       : tone === "bad"
-        ? "border-t-signal-danger/60"
+        ? "border-s-signal-danger/60"
         : tone === "warn"
-          ? "border-t-signal-warn/50"
-          : "border-t-brand-500/40";
+          ? "border-s-signal-warn/60"
+          : "border-s-brand-500/60";
   const elapsed = job.finished_at ? job.finished_at - job.created_at : now - job.created_at;
 
   return (
     <aside
-      className={`fixed inset-x-0 bottom-0 z-30 border-t-2 bg-ink-900/95 backdrop-blur-md ${border}`}
+      ref={boxRef}
+      className={`card mt-4 scroll-mt-24 border-s-2 px-3 py-2.5 sm:px-4 ${border}`}
       aria-label={t("job_queue")}
     >
-      <div className="mx-auto max-w-[1240px] px-3 py-2.5 sm:px-5">
+      <div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
           <span className="flex min-w-0 items-center gap-2">
             {running ? <Spinner small /> : <StatusDot tone={tone === "run" ? "warn" : tone} />}

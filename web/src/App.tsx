@@ -4,7 +4,6 @@ import { api, ApiFailure, setCsrf } from "./lib/api";
 import { I18nProvider, useI18n } from "./lib/i18n";
 import { useJobRunner } from "./lib/hooks";
 import { Layout } from "./components/Layout";
-import { JobDrawer } from "./components/JobDrawer";
 import { LoginPage, SetupPage } from "./pages/Login";
 import { DashboardPage } from "./pages/Dashboard";
 import { TunnelsPage } from "./pages/Tunnels";
@@ -104,7 +103,6 @@ function Shell() {
           <Route path="*" element={<DashboardPage jobs={jobs} />} />
         </Route>
       </Routes>
-      <JobDrawer jobs={jobs} />
     </>
   );
 }

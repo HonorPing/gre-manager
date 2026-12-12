@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useI18n } from "../lib/i18n";
 import { useAsync, useInterval, type JobController } from "../lib/hooks";
 import { Icon, type IconName } from "./icons";
+import { JobDrawer } from "./JobDrawer";
 import { api } from "../lib/api";
 
 type NavItem = { to: string; key: Parameters<ReturnType<typeof useI18n>["t"]>[0]; icon: IconName };
@@ -219,10 +220,11 @@ export function Layout({ username, onLogout, jobs }: { username: string; onLogou
           </div>
         ) : null}
 
-        <main id="main" className={`min-w-0 flex-1 ${jobs.active || jobs.error ? "pb-56" : ""}`}>
+        <main id="main" className="min-w-0 flex-1">
           <div key={location.pathname} className="animate-rise">
             <Outlet />
           </div>
+          <JobDrawer jobs={jobs} />
         </main>
       </div>
     </div>
