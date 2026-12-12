@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# GRE Tunnel Manager - نقطه ورود اصلی (نصب می‌شود در /usr/local/bin/gre-manager)
+# GRE Tunnel Manager - main entry point (installed as /usr/local/bin/gre-manager)
 
 GM_SELF=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
 GM_HOME=$(cd "$(dirname "$GM_SELF")" && pwd)
 GM_SCRIPT_NAME="gre-manager"
 
-# حالت سخت‌گیرانه: -u و pipefail. -e در منوی تعاملی عمداً فعال نیست تا یک خطای
-# قابل‌بازیابی برنامه را نبندد؛ همه خطاها به‌صورت صریح بررسی می‌شوند.
+# Strict mode: -u and pipefail. -e is intentionally off for the interactive menu
+# so a recoverable failure does not close the app; every error is checked explicitly.
 set -uo pipefail
 
 if [[ -f "$GM_HOME/VERSION" ]]; then
@@ -33,48 +33,56 @@ do
         # shellcheck disable=SC1090
         source "$GM_HOME/$f"
     else
-        printf '[ERROR] فایل ماژول یافت نشد: %s/%s\n' "$GM_HOME" "$f" >&2
+        printf '[FAIL] module file not found: %s/%s\n' "$GM_HOME" "$f" >&2
         exit 1
     fi
 done
 
 usage() {
+    local c=$'\033[36m' b=$'\033[1m' d=$'\033[2m' r=$'\033[0m' m=$'\033[35m'
     cat <<EOF
-GRE Tunnel Manager v$GM_VERSION — مدیریت تونل GRE و X-UI
+${b}GRE Tunnel Manager v$GM_VERSION${r} ${d}- GRE tunnel and X-UI manager${r}
 
-استفاده: gre-manager <command> [options]
+${b}Usage:${r} gre-manager ${c}<command>${r} [options]
 
-  menu                     منوی تعاملی (پیش‌فرض)
-  status                   وضعیت کلی
-  list                     لیست تونل‌ها
-  add                      ایجاد تونل GRE
-  edit <tunnel>            ویرایش تونل
-  delete <tunnel>          حذف تونل
-  start|stop|restart <t>   مدیریت سرویس تونل
-  test [tunnel]            تست تونل (بدون آرگومان: همه)
-  remote <tunnel>          راهنمای سمت خارجی ([--print] برای متن اسکریپت)
-  server <sub>             سرورها: add|list|show|edit|probe|delete
-  mtunnel <sub>            تونل چندسروری: create|list|show|status|test|start|stop|restart|delete|deploy
-  topology                 نقشه سرورها و تونل‌ها
-  migrate                  مهاجرت داده‌های نسخه قبل به schema 2 (با بکاپ)
-  panel <add|list|show|edit|delete|test> ...
-  tunnel <add|list|show|edit|delete> ...
-  vless <add|list|show|link|delete> ...
-  outbound <add|list|show|test|delete> ...
-  route <list|add|delete|destination|check> ...
-  map <add|list|show|test|all-test|delete> ...
-  diag <panel>             عیب‌یابی X-UI/Xray
-  backup                   ساخت پشتیبان
-  restore <id>             بازیابی پشتیبان
-  logs [n]                 نمایش لاگ
-  settings                 نمایش/تغییر تنظیمات
-  web <sub>                وب‌پنل: install|start|stop|status|logs|passwd|nginx|update|uninstall
-  version                  نسخه
-  update                   به‌روزرسانی نصب
-  uninstall                حذف نصب
+${m}Interactive${r}
+  ${c}menu${r}                     open the interactive menu (default)
+  ${c}status${r}                   overall status
+  ${c}list${r}                     list GRE tunnels
+  ${c}add${r}                      create a GRE tunnel
+  ${c}edit${r} <tunnel>            edit a tunnel
+  ${c}delete${r} <tunnel>          delete a tunnel
+  ${c}start|stop|restart${r} <t>   control the tunnel service
+  ${c}test${r} [tunnel]            test a tunnel (no argument: all)
+  ${c}remote${r} <tunnel>          remote-side instructions (--print for the script)
 
-گزینه‌های عمومی:
-  --debug                  لاگ سطح debug
+${m}Servers${r}
+  ${c}server${r} <sub>             add|list|show|edit|probe|delete
+  ${c}mtunnel${r} <sub>            create|list|show|status|test|start|stop|restart|delete|deploy
+  ${c}topology${r}                 map of servers and tunnels
+  ${c}migrate${r}                  migrate old data to schema 2 (with backup)
+
+${m}X-UI${r}
+  ${c}panel${r} <add|list|show|edit|delete|test> ...
+  ${c}tunnel${r} <add|list|show|edit|delete> ...
+  ${c}vless${r} <add|list|show|link|delete> ...
+  ${c}outbound${r} <add|list|show|test|delete> ...
+  ${c}route${r} <list|add|delete|destination|check> ...
+  ${c}map${r} <add|list|show|test|all-test|delete> ...
+  ${c}diag${r} <panel>             diagnose X-UI/Xray
+
+${m}Maintenance${r}
+  ${c}backup${r}                   create a backup
+  ${c}restore${r} <id>             restore a backup
+  ${c}logs${r} [n]                 show the log
+  ${c}settings${r}                 show/change settings
+  ${c}web${r} <sub>                web panel: install|start|stop|status|info|passwd|logs|nginx|update|uninstall
+  ${c}update${r}                   update this installation (no reinstall of data)
+  ${c}version${r}                  version
+  ${c}uninstall${r}                uninstall
+
+${b}General options:${r}
+  --debug                  debug level logging
 EOF
 }
 
@@ -93,16 +101,16 @@ cmd_dispatch() {
         mtunnel|mt|multi) mtunnel_dispatch "$@" ;;
         topology|topo) topology_show ;;
         migrate) migrate_run "$@" ;;
-        edit) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_edit "$1" ;;
-        delete|del|rm) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_delete "$1" ;;
-        start) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_start "$1" ;;
-        stop) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_stop "$1" ;;
-        restart) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_restart "$1" ;;
+        edit) [[ -n ${1-} ]] || die "Tunnel name is required."; gre_edit "$1" ;;
+        delete|del|rm) [[ -n ${1-} ]] || die "Tunnel name is required."; gre_delete "$1" ;;
+        start) [[ -n ${1-} ]] || die "Tunnel name is required."; gre_start "$1" ;;
+        stop) [[ -n ${1-} ]] || die "Tunnel name is required."; gre_stop "$1" ;;
+        restart) [[ -n ${1-} ]] || die "Tunnel name is required."; gre_restart "$1" ;;
         test)
             if [[ -n ${1-} ]]; then gre_diag_tunnel "$1"; else gre_diag_all; fi ;;
         remote)
             local name=${1-}
-            [[ -n $name ]] || die "نام تونل را وارد کنید."
+            [[ -n $name ]] || die "Tunnel name is required."
             shift
             case ${1-} in
                 --print) remote_generate_script "$name" ;;
@@ -117,7 +125,7 @@ cmd_dispatch() {
                 edit) panel_edit "${1-}" ;;
                 delete|del) panel_delete "${1-}" ;;
                 test) panel_test_cli "${1-}" ;;
-                *) die "زیردستور نامعتبر: panel $sub" ;;
+                *) die "Invalid subcommand: panel $sub" ;;
             esac ;;
         tunnel|inbound|tin)
             local sub=${1-}; shift || true
@@ -127,7 +135,7 @@ cmd_dispatch() {
                 show) xui_tunnel_show "${1-}" ;;
                 edit) xui_tunnel_edit "$@" ;;
                 delete|del) xui_tunnel_delete "${1-}" ;;
-                *) die "زیردستور نامعتبر: tunnel $sub" ;;
+                *) die "Invalid subcommand: tunnel $sub" ;;
             esac ;;
         vless)
             local sub=${1-}; shift || true
@@ -137,7 +145,7 @@ cmd_dispatch() {
                 show) xui_vless_show "${1-}" ;;
                 link) xui_vless_link "${1-}" ;;
                 delete|del) xui_vless_delete "${1-}" ;;
-                *) die "زیردستور نامعتبر: vless $sub" ;;
+                *) die "Invalid subcommand: vless $sub" ;;
             esac ;;
         outbound|ob)
             local sub=${1-}; shift || true
@@ -147,7 +155,7 @@ cmd_dispatch() {
                 show) xui_outbound_show "${1-}" ;;
                 test) xui_outbound_test "${1-}" ;;
                 delete|del) xui_outbound_delete "${1-}" ;;
-                *) die "زیردستور نامعتبر: outbound $sub" ;;
+                *) die "Invalid subcommand: outbound $sub" ;;
             esac ;;
         route|routing)
             local sub=${1-}; shift || true
@@ -157,7 +165,7 @@ cmd_dispatch() {
                 delete|del) xui_route_delete "$@" ;;
                 destination|dest) xui_route_set_destination "$@" ;;
                 check) xui_route_check "${1-}" ;;
-                *) die "زیردستور نامعتبر: route $sub" ;;
+                *) die "Invalid subcommand: route $sub" ;;
             esac ;;
         map|mapping)
             local sub=${1-}; shift || true
@@ -168,7 +176,7 @@ cmd_dispatch() {
                 test) xui_mapping_test "${1-}" ;;
                 all-test) xui_mapping_all_test ;;
                 delete|del) xui_mapping_delete "${1-}" ;;
-                *) die "زیردستور نامعتبر: map $sub" ;;
+                *) die "Invalid subcommand: map $sub" ;;
             esac ;;
         diag|xui-diag) xui_diag "${1-}" ;;
         backup) backup_create "manual"; echo; backup_list ;;
@@ -176,11 +184,11 @@ cmd_dispatch() {
         logs) log_show "${1:-50}" ;;
         settings) ensure_dirs; settings_show ;;
         web) web_dispatch "$@" ;;
-        # --- دستورات داخلی برای systemd ---
+        # --- internal commands used by systemd ---
         internal-up)
             need_root
             local name=${1-}
-            [[ -n $name ]] || die "نام تونل لازم است."
+            [[ -n $name ]] || die "Tunnel name is required."
             gre_apply_local "$name" ;;
         internal-down)
             need_root
@@ -192,29 +200,29 @@ cmd_dispatch() {
                 apply) fw_ensure_gre "${1-}" "$(tunnel_field "${1-}" remote_public_ip)" "$(tunnel_field "${1-}" interface)" ;;
                 remove) fw_remove_gre "${1-}" ;;
                 status) fw_status "${1-}" ;;
-                *) die "استفاده: firewall <apply|remove|status> <tunnel>" ;;
+                *) die "Usage: firewall <apply|remove|status> <tunnel>" ;;
             esac ;;
         update)
             exec bash "$GM_HOME/update.sh" ;;
         uninstall)
             exec bash "$GM_HOME/uninstall.sh" ;;
         *)
-            err "دستور ناشناخته: $cmd"
+            err "Unknown command: $cmd"
             usage
             exit 1 ;;
     esac
 }
 
-# ریشه فقط برای دستورات تغییردهنده الزام می‌شود (در نسخه نصب‌شده)
+# Root is required only for changing commands (on an installed system)
 case ${1:-} in
     help|-h|--help|version|-v|--version) cmd_dispatch "$@"; exit $? ;;
 esac
 
 if [[ ${EUID} -ne 0 ]] && ! truthy "${GM_ALLOW_NONROOT:-0}" && [[ ! -d $GM_ETC ]]; then
-    die "برای اجرا به دسترسی root نیاز است: sudo gre-manager ${*:-menu}"
+    die "Root is required: sudo gre-manager ${*:-menu}"
 fi
 
-ensure_dirs || die "ساخت مسیرهای داده ناموفق بود: $GM_ETC"
+ensure_dirs || die "Creating data directories failed: $GM_ETC"
 
 cmd_dispatch "$@"
 exit $?

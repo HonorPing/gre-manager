@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# GRE Tunnel Manager - نقاط ورود منو
+# GRE Tunnel Manager - menu entry points (English UI)
 
 menu_header() {
     clear 2>/dev/null || true
-    printf '%s' "$C_BOLD$C_CYAN"
+    printf '%s' "$C_CYAN$C_BOLD"
     cat <<'EOF'
    ____ ____  _____   _____ _   _ _   _ _   _ _____
   / ___|  _ \| ____| |_   _| | | | \ | | \ | | ____|
@@ -12,42 +12,65 @@ menu_header() {
   \____|_| \_\_____|   |_|  \___/|_| \_|_| \_|_____|
 EOF
     printf '%s' "$C_RESET"
-    printf '  %sGRE Tunnel + X-UI Manager%s  v%s\n' "$C_BOLD" "$C_RESET" "$GM_VERSION"
-    info "  تونل‌ها: $(tunnel_count) | پنل‌ها: $(panel_count) | مپینگ‌ها: $(mapping_list | grep -c . || true)"
+    printf '  %sGRE Tunnel + X-UI Manager%s  %sv%s%s\n' \
+        "$C_BOLD$C_WHITE" "$C_RESET" "$C_DIM" "$GM_VERSION" "$C_RESET"
+    printf '  %sTunnels:%s %s   %sPanels:%s %s   %sMappings:%s %s   %sWeb:%s %s\n' \
+        "$C_DIM" "$C_RESET" "$(tunnel_count)" \
+        "$C_DIM" "$C_RESET" "$(panel_count)" \
+        "$C_DIM" "$C_RESET" "$(mapping_list | grep -c . || true)" \
+        "$C_DIM" "$C_RESET" "$(_menu_web_state)"
     printf '%s\n' "============================================================"
+}
+
+_menu_web_state() {
+    if have_cmd "$GM_BIN_DIR/gre-manager"; then
+        if [[ -f "$GM_ETC/web/auth.json" ]]; then
+            printf '%sconfigured%s' "$C_GREEN" "$C_RESET"
+        else
+            printf '%snot configured%s' "$C_DIM" "$C_RESET"
+        fi
+    else
+        printf '%s%s%s' "$C_DIM" "n/a" "$C_RESET"
+    fi
 }
 
 menu_main() {
     while true; do
         menu_header
-        cat <<'MENU'
-  1) وضعیت کلی
-  2) لیست تونل‌های GRE
-  3) ایجاد تونل جدید
-  4) ویرایش تونل
-  5) حذف تونل
-  6) شروع/توقف/ری‌استارت سرویس تونل
-  7) تست و عیب‌یابی تونل
-  8) دستور راه‌اندازی سمت خارجی
-  9) مدیریت پنل‌های X-UI
- 10) مدیریت Tunnel Inbound
- 11) مدیریت VLESS Inbound
- 12) ساخت Outbound از لینک VLESS
- 13) مدیریت Routing Rules
- 14) مدیریت مپینگ سرویس‌ها
- 15) عیب‌یابی X-UI / Xray
- 16) پشتیبان‌گیری
- 17) بازیابی پشتیبان
- 18) لاگ‌ها
- 19) تنظیمات
- 20) مدیریت سرورها (ایران/خارج)
- 21) تونل چندسروری
- 22) توپولوژی شبکه
- 23) مهاجرت داده‌ها به نسخه چندسروری
-  0) خروج
+        cat <<MENU
+  ${C_BOLD}${C_MAGENTA}STATUS${C_RESET}
+   ${C_CYAN} 1)${C_RESET} Overall status
+   ${C_CYAN} 2)${C_RESET} List GRE tunnels
+   ${C_CYAN} 3)${C_RESET} Create tunnel
+   ${C_CYAN} 4)${C_RESET} Edit tunnel
+   ${C_CYAN} 5)${C_RESET} Delete tunnel
+   ${C_CYAN} 6)${C_RESET} Start / stop / restart tunnel
+   ${C_CYAN} 7)${C_RESET} Test & diagnose
+   ${C_CYAN} 8)${C_RESET} Remote-side setup command
+  ${C_BOLD}${C_MAGENTA}X-UI / XRAY${C_RESET}
+   ${C_CYAN} 9)${C_RESET} X-UI panels
+   ${C_CYAN}10)${C_RESET} Tunnel inbounds
+   ${C_CYAN}11)${C_RESET} VLESS inbounds
+   ${C_CYAN}12)${C_RESET} VLESS outbound from link
+   ${C_CYAN}13)${C_RESET} Routing rules
+   ${C_CYAN}14)${C_RESET} Service mappings
+   ${C_CYAN}15)${C_RESET} X-UI / Xray diagnostics
+  ${C_BOLD}${C_MAGENTA}SYSTEM${C_RESET}
+   ${C_CYAN}16)${C_RESET} Backup
+   ${C_CYAN}17)${C_RESET} Restore backup
+   ${C_CYAN}18)${C_RESET} Logs
+   ${C_CYAN}19)${C_RESET} Settings
+   ${C_CYAN}20)${C_RESET} Servers (Iran / foreign)
+   ${C_CYAN}21)${C_RESET} Multi-server tunnels
+   ${C_CYAN}22)${C_RESET} Network topology
+   ${C_CYAN}23)${C_RESET} Migrate data to multi-server schema
+  ${C_BOLD}${C_MAGENTA}MAINTENANCE${C_RESET}
+   ${C_GREEN}24)${C_RESET} Web panel  ${C_DIM}(address, user, password)${C_RESET}
+   ${C_GREEN}25)${C_RESET} Update  ${C_DIM}(pull latest version)${C_RESET}
+   ${C_CYAN} 0)${C_RESET} Exit
 MENU
         local choice
-        read -r -p "انتخاب: " choice || exit 0
+        read -r -p "$(printf '%sSelect%s: ' "$C_GREEN$C_BOLD" "$C_RESET")" choice || exit 0
         case $choice in
             1) xui_status_all; pause ;;
             2) gre_list; pause ;;
@@ -72,8 +95,66 @@ MENU
             21) menu_mtunnel ;;
             22) topology_show; pause ;;
             23) migrate_run --yes; pause ;;
+            24) menu_web ;;
+            25) menu_update; pause ;;
             0|q|exit) exit 0 ;;
-            *) warn "گزینه نامعتبر."; sleep 1 ;;
+            *) warn "Invalid option."; sleep 1 ;;
+        esac
+    done
+}
+
+menu_update() {
+    title "Update"
+    local cur new
+    cur=$("$GM_HOME/gre-manager" version 2>/dev/null || echo "unknown")
+    kv "Current version" "$cur"
+    kv "Source" "$GM_HOME"
+    hr
+    if ! ask_yes_no "Pull the latest version and reinstall (data is kept)?" y; then
+        info "Cancelled."
+        return 0
+    fi
+    if [[ ! -r "$GM_HOME/update.sh" ]]; then
+        err "update.sh not found in $GM_HOME"
+        return 1
+    fi
+    bash "$GM_HOME/update.sh"
+    new=$("$GM_HOME/gre-manager" version 2>/dev/null || echo "unknown")
+    hr
+    ok "Update finished: $cur -> $new"
+    hint "Existing tunnels keep running; restart one with: gre-manager restart <name>"
+}
+
+menu_web() {
+    while true; do
+        menu_header
+        box "Web panel"
+        web_summary
+        cat <<MENU
+
+   ${C_CYAN}1)${C_RESET} Start panel
+   ${C_CYAN}2)${C_RESET} Stop panel
+   ${C_CYAN}3)${C_RESET} Restart panel
+   ${C_CYAN}4)${C_RESET} Show login (address / user / password)
+   ${C_CYAN}5)${C_RESET} New random password
+   ${C_CYAN}6)${C_RESET} Install / enable panel
+   ${C_CYAN}7)${C_RESET} Enable Nginx + HTTPS
+   ${C_CYAN}8)${C_RESET} Panel logs
+   ${C_CYAN}0)${C_RESET} Back
+MENU
+        local ch
+        read -r -p "$(printf '%sSelect%s: ' "$C_GREEN$C_BOLD" "$C_RESET")" ch || return 0
+        case $ch in
+            1) web_start; pause ;;
+            2) web_stop; pause ;;
+            3) web_stop; web_start; pause ;;
+            4) web_info; pause ;;
+            5) web_reset_password; pause ;;
+            6) web_install_cli; pause ;;
+            7) web_nginx; pause ;;
+            8) web_logs; pause ;;
+            0) return 0 ;;
+            *) warn "Invalid option."; sleep 1 ;;
         esac
     done
 }
@@ -81,23 +162,23 @@ MENU
 _menu_pick_tunnel() {
     local -a names=()
     mapfile -t names < <(tunnel_list)
-    ((${#names[@]})) || { warn "هیچ تونلی وجود ندارد."; return 1; }
+    ((${#names[@]})) || { warn "No tunnels yet."; return 1; }
     if ((${#names[@]} == 1)); then
         PICK_VALUE=${names[0]}
         return 0
     fi
-    pick "انتخاب تونل:" "${names[@]}"
+    pick "Select tunnel:" "${names[@]}"
 }
 
 _menu_pick_panel() {
     local -a names=()
     mapfile -t names < <(panel_list)
-    ((${#names[@]})) || { warn "هیچ پنلی ثبت نشده است."; return 1; }
+    ((${#names[@]})) || { warn "No panels registered."; return 1; }
     if ((${#names[@]} == 1)); then
         PICK_VALUE=${names[0]}
         return 0
     fi
-    pick "انتخاب پنل:" "${names[@]}"
+    pick "Select panel:" "${names[@]}"
 }
 
 menu_edit_tunnel() {
@@ -115,7 +196,7 @@ menu_delete_tunnel() {
 menu_service_tunnel() {
     _menu_pick_tunnel || { pause; return; }
     local t=$PICK_VALUE
-    pick "عملیات روی $t:" "شروع" "توقف" "ری‌استارت" "وضعیت سرویس"
+    pick "Action on $t:" "Start" "Stop" "Restart" "Service status"
     case $PICK_INDEX in
         1) gre_start "$t" ;;
         2) gre_stop "$t" ;;
@@ -126,7 +207,7 @@ menu_service_tunnel() {
 }
 
 menu_test_tunnel() {
-    pick "تست:" "همه تونل‌ها" "یک تونل مشخص" "گزارش سیستم"
+    pick "Test:" "All tunnels" "One tunnel" "System report"
     case $PICK_INDEX in
         1) gre_diag_all ;;
         2) _menu_pick_tunnel && gre_diag_tunnel "$PICK_VALUE" ;;
@@ -142,7 +223,7 @@ menu_remote_tunnel() {
 }
 
 menu_panel() {
-    pick "پنل‌های X-UI:" "لیست" "افزودن" "ویرایش" "حذف" "تست"
+    pick "X-UI panels:" "List" "Add" "Edit" "Delete" "Test"
     case $PICK_INDEX in
         1) panel_show_list ;;
         2) panel_add ;;
@@ -154,15 +235,15 @@ menu_panel() {
 }
 
 menu_tunnel_inbound() {
-    pick "Tunnel Inbound:" "لیست" "ایجاد" "نمایش جزئیات" "ویرایش مقصد" "حذف"
+    pick "Tunnel inbound:" "List" "Create" "Show details" "Edit destination" "Delete"
     case $PICK_INDEX in
         1) xui_tunnel_list ;;
         2) xui_tunnel_add ;;
         3|4|5)
             local -a recs=()
             mapfile -t recs < <(inbound_list)
-            ((${#recs[@]})) || { warn "رکوردی نیست."; pause; return; }
-            pick "انتخاب:" "${recs[@]}"
+            ((${#recs[@]})) || { warn "No records."; pause; return; }
+            pick "Select:" "${recs[@]}"
             case $PICK_INDEX in
                 3) xui_tunnel_show "$PICK_VALUE" ;;
                 4) xui_tunnel_edit "$PICK_VALUE" ;;
@@ -174,12 +255,12 @@ menu_tunnel_inbound() {
 }
 
 menu_vless() {
-    pick "VLESS Inbound:" "لیست" "ایجاد" "نمایش لینک" "حذف"
+    pick "VLESS inbound:" "List" "Create" "Show link" "Delete"
     case $PICK_INDEX in
         1) xui_vless_list ;;
         2)
             local do_prepare=""
-            ask_yes_no "اصلاح خودکار outbound برای مقصدهای private؟" y && do_prepare=1
+            ask_yes_no "Auto-fix the outbound for private destinations?" y && do_prepare=1
             if [[ -n $do_prepare ]]; then
                 xui_vless_add_prepare
             else
@@ -189,15 +270,15 @@ menu_vless() {
         3)
             local -a v=()
             mapfile -t v < <(for f in "$GM_INBOUND_DIR"/*.json; do [[ -e $f ]] || continue; [[ $(jq -r '.kind//"tunnel"' "$f") == vless ]] && jq -r .name "$f"; done)
-            ((${#v[@]})) || { warn "VLESS ثبت نشده."; pause; return; }
-            pick "انتخاب:" "${v[@]}"
+            ((${#v[@]})) || { warn "No VLESS inbounds yet."; pause; return; }
+            pick "Select:" "${v[@]}"
             xui_vless_show "$PICK_VALUE"
             ;;
         4)
             local -a v=()
             mapfile -t v < <(for f in "$GM_INBOUND_DIR"/*.json; do [[ -e $f ]] || continue; [[ $(jq -r '.kind//"tunnel"' "$f") == vless ]] && jq -r .name "$f"; done)
-            ((${#v[@]})) || { warn "VLESS ثبت نشده."; pause; return; }
-            pick "انتخاب:" "${v[@]}"
+            ((${#v[@]})) || { warn "No VLESS inbounds yet."; pause; return; }
+            pick "Select:" "${v[@]}"
             xui_vless_delete "$PICK_VALUE"
             ;;
     esac
@@ -209,20 +290,20 @@ xui_vless_add_prepare() {
 }
 
 menu_outbound() {
-    pick "VLESS Outbound:" "ساخت از لینک" "لیست" "تست" "حذف"
+    pick "VLESS outbound:" "Create from link" "List" "Test" "Delete"
     case $PICK_INDEX in
         1) xui_outbound_add ;;
         2) xui_outbound_list ;;
         3)
             local -a o=(); mapfile -t o < <(outbound_list)
-            ((${#o[@]})) || { warn "outbound نیست."; pause; return; }
-            pick "انتخاب:" "${o[@]}"
+            ((${#o[@]})) || { warn "No outbounds yet."; pause; return; }
+            pick "Select:" "${o[@]}"
             xui_outbound_test "$PICK_VALUE"
             ;;
         4)
             local -a o=(); mapfile -t o < <(outbound_list)
-            ((${#o[@]})) || { warn "outbound نیست."; pause; return; }
-            pick "انتخاب:" "${o[@]}"
+            ((${#o[@]})) || { warn "No outbounds yet."; pause; return; }
+            pick "Select:" "${o[@]}"
             xui_outbound_delete "$PICK_VALUE"
             ;;
     esac
@@ -232,19 +313,19 @@ menu_outbound() {
 menu_route() {
     _menu_pick_panel || { pause; return; }
     local panel=$PICK_VALUE
-    pick "Routing پنل $panel:" "لیست" "افزودن قاعده" "حذف قاعده" "تغییر مقصد" "بررسی سلامت"
+    pick "Routing rules of panel $panel:" "List" "Add rule" "Delete rule" "Change destination" "Health check"
     case $PICK_INDEX in
         1) xui_route_list "$panel" ;;
         2) xui_route_add --panel "$panel" ;;
         3)
             local rt
-            ask "تگ قاعده (ruleTag)" ""
+            ask "Rule tag (ruleTag)" ""
             rt=$REPLY
             xui_route_delete --panel "$panel" --rule-tag "$rt"
             ;;
         4)
             local rt
-            ask "تگ قاعده (ruleTag)" ""
+            ask "Rule tag (ruleTag)" ""
             rt=$REPLY
             xui_route_set_destination --panel "$panel" --rule-tag "$rt"
             ;;
@@ -254,21 +335,21 @@ menu_route() {
 }
 
 menu_mapping() {
-    pick "مپینگ سرویس:" "ایجاد" "لیست" "تست یک مپینگ" "تست همه" "حذف"
+    pick "Service mapping:" "Create" "List" "Test one" "Test all" "Delete"
     case $PICK_INDEX in
         1) xui_mapping_add ;;
         2) xui_mapping_list ;;
         3)
             local -a m=(); mapfile -t m < <(mapping_list)
-            ((${#m[@]})) || { warn "مپینگی نیست."; pause; return; }
-            pick "انتخاب:" "${m[@]}"
+            ((${#m[@]})) || { warn "No mappings yet."; pause; return; }
+            pick "Select:" "${m[@]}"
             xui_mapping_test "$PICK_VALUE"
             ;;
         4) xui_mapping_all_test ;;
         5)
             local -a m=(); mapfile -t m < <(mapping_list)
-            ((${#m[@]})) || { warn "مپینگی نیست."; pause; return; }
-            pick "انتخاب:" "${m[@]}"
+            ((${#m[@]})) || { warn "No mappings yet."; pause; return; }
+            pick "Select:" "${m[@]}"
             xui_mapping_delete "$PICK_VALUE"
             ;;
     esac
@@ -284,7 +365,7 @@ menu_xui_diag() {
 menu_backup() {
     local f
     f=$(backup_create "manual")
-    ok "پشتیبان ساخته شد: $f"
+    ok "Backup created: $f"
     backup_list
     pause
 }
@@ -292,14 +373,14 @@ menu_backup() {
 menu_restore() {
     backup_list
     local id
-    ask "شناسه پشتیبان (بدون .tar.gz)" ""
+    ask "Backup id (without .tar.gz)" ""
     id=$REPLY
     [[ -n $id ]] && backup_restore "$id"
     pause
 }
 
 menu_logs() {
-    pick "لاگ:" "نمایش ۵۰ خط آخر" "نمایش ۲۰۰ خط آخر" "پاک کردن"
+    pick "Logs:" "Last 50 lines" "Last 200 lines" "Clear log"
     case $PICK_INDEX in
         1) log_show 50 ;;
         2) log_show 200 ;;
@@ -311,18 +392,18 @@ menu_logs() {
 menu_server() {
     while true; do
         menu_header
-        cat <<'MENU'
-  --- مدیریت سرورها ---
-  1) فهرست سرورها
-  2) افزودن سرور
-  3) جزئیات سرور
-  4) ویرایش سرور
-  5) بررسی وضعیت سرور
-  6) حذف سرور
-  0) بازگشت
+        box "Servers"
+        cat <<MENU
+   ${C_CYAN}1)${C_RESET} List servers
+   ${C_CYAN}2)${C_RESET} Add server
+   ${C_CYAN}3)${C_RESET} Server details
+   ${C_CYAN}4)${C_RESET} Edit server
+   ${C_CYAN}5)${C_RESET} Probe server
+   ${C_CYAN}6)${C_RESET} Delete server
+   ${C_CYAN}0)${C_RESET} Back
 MENU
         local ch
-        read -r -p "انتخاب: " ch || return 0
+        read -r -p "$(printf '%sSelect%s: ' "$C_GREEN$C_BOLD" "$C_RESET")" ch || return 0
         case $ch in
             1) server_list_cmd; pause ;;
             2) server_add; pause ;;
@@ -331,7 +412,7 @@ MENU
             5) _menu_pick_server && { server_probe "$PICK_VALUE"; pause; } ;;
             6) _menu_pick_server && { server_delete "$PICK_VALUE"; pause; } ;;
             0) return 0 ;;
-            *) warn "گزینه نامعتبر."; sleep 1 ;;
+            *) warn "Invalid option."; sleep 1 ;;
         esac
     done
 }
@@ -339,30 +420,30 @@ MENU
 _menu_pick_server() {
     local -a ids=()
     mapfile -t ids < <(server_list)
-    ((${#ids[@]})) || { warn "هیچ سروری ثبت نشده است."; return 1; }
+    ((${#ids[@]})) || { warn "No servers registered."; return 1; }
     if ((${#ids[@]} == 1)); then
         PICK_VALUE=${ids[0]}
         return 0
     fi
-    pick "انتخاب سرور:" "${ids[@]}"
+    pick "Select server:" "${ids[@]}"
 }
 
 menu_mtunnel() {
     while true; do
         menu_header
-        cat <<'MENU'
-  --- تونل چندسروری ---
-  1) ساخت تونل بین دو سرور
-  2) فهرست تونل‌ها
-  3) وضعیت همه تونل‌ها
-  4) تست/عیب‌یابی یک تونل
-  5) شروع/توقف/ری‌استارت یک تونل
-  6) حذف تونل
-  7) اجرای سمت خارجی روی سرور خارجی (SSH)
-  0) بازگشت
+        box "Multi-server tunnels"
+        cat <<MENU
+   ${C_CYAN}1)${C_RESET} Create tunnel between two servers
+   ${C_CYAN}2)${C_RESET} List tunnels
+   ${C_CYAN}3)${C_RESET} Status of all tunnels
+   ${C_CYAN}4)${C_RESET} Test / diagnose one tunnel
+   ${C_CYAN}5)${C_RESET} Start / stop / restart one tunnel
+   ${C_CYAN}6)${C_RESET} Delete tunnel
+   ${C_CYAN}7)${C_RESET} Deploy foreign side over SSH
+   ${C_CYAN}0)${C_RESET} Back
 MENU
         local ch
-        read -r -p "انتخاب: " ch || return 0
+        read -r -p "$(printf '%sSelect%s: ' "$C_GREEN$C_BOLD" "$C_RESET")" ch || return 0
         case $ch in
             1) mtunnel_create; pause ;;
             2) mtunnel_list; pause ;;
@@ -372,14 +453,14 @@ MENU
             6) _menu_pick_tunnel && { mtunnel_delete "$PICK_VALUE"; pause; } ;;
             7) _menu_pick_tunnel && { mtunnel_deploy "$PICK_VALUE"; pause; } ;;
             0) return 0 ;;
-            *) warn "گزینه نامعتبر."; sleep 1 ;;
+            *) warn "Invalid option."; sleep 1 ;;
         esac
     done
 }
 
 menu_settings() {
     settings_show
-    pick "تنظیمات:" "تغییر MTU پیش‌فرض" "تغییر TTL پیش‌فرض" "تغییر بازه زیرشبکه" "تعداد پینگ" "نگهداری پشتیبان" "مدیریت خودکار فایروال" "آدرس منبع نصب" "پروتکل Tunnel" "بازگشت"
+    pick "Settings:" "Default MTU" "Default TTL" "Subnet range" "Ping count" "Backup retention" "Automatic firewall" "Install source" "Tunnel protocol" "Back"
     case $PICK_INDEX in
         1) settings_set_mtu ;;
         2) settings_set_ttl ;;

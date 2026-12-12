@@ -1,28 +1,41 @@
 #!/usr/bin/env bash
-# GRE Tunnel Manager - توابع مشترک و کمکی
+# GRE Tunnel Manager - shared helpers and messages (English UI)
 
-# ---------- رنگ‌ها ----------
+# ---------- Colors ----------
 if [[ -t 1 ]]; then
     C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
     C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'
-    C_BLUE=$'\033[34m'; C_CYAN=$'\033[36m'
+    C_BLUE=$'\033[34m'; C_MAGENTA=$'\033[35m'; C_CYAN=$'\033[36m'
+    C_WHITE=$'\033[97m'; C_BG_BLUE=$'\033[44m'; C_BG_GREEN=$'\033[42m'
 else
     C_RESET=''; C_BOLD=''; C_DIM=''; C_RED=''; C_GREEN=''
-    C_YELLOW=''; C_BLUE=''; C_CYAN=''
+    C_YELLOW=''; C_BLUE=''; C_MAGENTA=''; C_CYAN=''; C_WHITE=''
+    C_BG_BLUE=''; C_BG_GREEN=''
 fi
 
-# ---------- پیام‌ها ----------
+# ---------- Messages ----------
 say()  { printf '%s\n' "$*"; }
 info() { printf '%s\n' "$*"; }
-ok()   { printf '%s[OK]%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
+ok()   { printf '%s[ OK ]%s %s\n' "$C_GREEN$C_BOLD" "$C_RESET" "$*"; }
 warn() { printf '%s[WARN]%s %s\n' "$C_YELLOW" "$C_RESET" "$*" >&2; }
-err()  { printf '%s[ERROR]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; }
-fail() { printf '%s[FAIL]%s %s\n' "$C_RED" "$C_RESET" "$*"; }
+err()  { printf '%s[FAIL]%s %s\n' "$C_RED$C_BOLD" "$C_RESET" "$*" >&2; }
+fail() { printf '%s[FAIL]%s %s\n' "$C_RED$C_BOLD" "$C_RESET" "$*"; }
+step() { printf '%s>>%s %s%s%s\n' "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$*" "$C_RESET"; }
 hint() { printf '%s%s%s\n' "$C_DIM" "$*" "$C_RESET"; }
 title() {
-    printf '\n%s%s%s\n' "$C_BOLD$C_CYAN" "$*" "$C_RESET"
-    printf '%s\n' "------------------------------------------------------------"
+    printf '\n%s%s%s\n' "$C_BOLD$C_MAGENTA" "$*" "$C_RESET"
+    hr
 }
+hr() { printf '%s' "$C_DIM"; printf '%s' '------------------------------------------------------------'; printf '%s\n' "$C_RESET"; }
+box() {
+    # box "heading"  -> colored heading frame
+    local text=$1 width=60 line
+    line=$(printf '%*s' "$width" '' | tr ' ' '=')
+    printf '%s%s%s\n' "$C_CYAN$C_BOLD" "$line" "$C_RESET"
+    printf '%s   %s%s\n' "$C_CYAN$C_BOLD" "$text" "$C_RESET"
+    printf '%s%s%s\n' "$C_CYAN$C_BOLD" "$line" "$C_RESET"
+}
+kv() { printf '  %s%-22s%s %s\n' "$C_DIM" "$1" "$C_RESET" "${2:-}"; }
 
 die() {
     err "$*"
@@ -30,18 +43,18 @@ die() {
     exit 1
 }
 
-# ---------- بررسی‌های پایه ----------
+# ---------- Basic checks ----------
 need_root() {
     truthy "${GM_ALLOW_NONROOT:-0}" && return 0
     if [[ ${EUID} -ne 0 ]]; then
-        die "این عملیات نیاز به دسترسی root دارد. لطفاً با sudo اجرا کنید."
+        die "This action needs root. Run it with sudo."
     fi
 }
 
 need_cmd() {
     local c
     for c in "$@"; do
-        command -v "$c" >/dev/null 2>&1 || die "دستور موردنیاز یافت نشد: $c"
+        command -v "$c" >/dev/null 2>&1 || die "Required command not found: $c"
     done
 }
 
@@ -49,8 +62,8 @@ have_cmd() { command -v "$1" >/dev/null 2>&1; }
 
 systemd_available() { [[ -d /run/systemd/system ]] && have_cmd systemctl; }
 
-# ---------- ورودی تعاملی ----------
-# ask "متن" "پیش‌فرض"  ->  مقدار در REPLY
+# ---------- Interactive input ----------
+# ask "label" "default"  ->  value in REPLY
 ask() {
     local label=$1 default=${2-} ans
     if [[ -n $default ]]; then
@@ -69,7 +82,7 @@ ask_secret() {
     REPLY=$ans
 }
 
-# ask_yes_no "متن" [y|n]  -> کد بازگشت 0 برای بله
+# ask_yes_no "label" [y|n]  -> exit code 0 means yes
 ask_yes_no() {
     local label=$1 default=${2:-n} ans suffix
     case $default in
@@ -82,12 +95,12 @@ ask_yes_no() {
         case ${ans,,} in
             y|yes) return 0 ;;
             n|no)  return 1 ;;
-            *)     warn "پاسخ نامعتبر است. y یا n وارد کنید." ;;
+            *)     warn "Invalid answer. Type y or n." ;;
         esac
     done
 }
 
-# pick "عنوان" "گزینه۱" "گزینه۲" ... -> PICK_INDEX و PICK_VALUE
+# pick "title" "item 1" "item 2" ... -> PICK_INDEX and PICK_VALUE
 pick() {
     local label=$1; shift
     local -a items=("$@")
@@ -97,13 +110,13 @@ pick() {
     if [[ ${#items[@]} -eq 0 ]]; then
         return 1
     fi
-    printf '%s\n' "$label" >&2
+    printf '%s%s%s\n' "$C_BOLD" "$label" "$C_RESET" >&2
     for i in "${!items[@]}"; do
-        printf '  %d) %s\n' "$((i + 1))" "${items[$i]}" >&2
+        printf '  %s%2d)%s %s\n' "$C_CYAN" "$((i + 1))" "$C_RESET" "${items[$i]}" >&2
     done
     while true; do
-        if ! read -r -p "انتخاب: " choice; then
-            warn "ورودی تمام شد؛ لغو."
+        if ! read -r -p "$(printf '%sSelect%s: ' "$C_GREEN" "$C_RESET")" choice; then
+            warn "Input ended; cancelled."
             return 1
         fi
         if [[ $choice =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#items[@]} )); then
@@ -111,25 +124,25 @@ pick() {
             PICK_VALUE=${items[$((choice - 1))]}
             return 0
         fi
-        warn "شماره نامعتبر است."
+        warn "Invalid number."
     done
 }
 
 pause() {
     [[ -t 0 ]] || return 0
-    read -r -p "برای ادامه Enter بزنید..." _ || true
+    read -r -p "$(printf '%sPress Enter to continue...%s' "$C_DIM" "$C_RESET")" _ || true
 }
 
 confirm_or_die() {
     local msg=$1
-    ask_yes_no "$msg" n || die "عملیات توسط کاربر لغو شد."
+    ask_yes_no "$msg" n || die "Cancelled by user."
 }
 
-# ---------- کمکی ----------
+# ---------- Helpers ----------
 lower() { printf '%s' "${1,,}"; }
 upper() { printf '%s' "${1^^}"; }
 
-# مقایسه نسخه‌ها: semver_ge 26.11.9 25.8.3
+# semver_ge 26.11.9 25.8.3
 semver_ge() {
     local a=$1 b=$2
     local -a x y
@@ -185,7 +198,7 @@ truthy() {
     esac
 }
 
-# اجرای دستور با امکان DRY_RUN (برای نمایش ایمن و تست)
+# Run a command with optional DRY_RUN
 run() {
     log_debug "exec: $*"
     if truthy "${GM_DRY_RUN:-0}"; then
@@ -201,7 +214,7 @@ run_quiet() {
     "$@" >/dev/null 2>&1
 }
 
-# ---------- قفل ----------
+# ---------- Lock ----------
 GM_LOCK_HELD=0
 gm_lock() {
     local timeout=${1:-20}
@@ -210,7 +223,7 @@ gm_lock() {
     if have_cmd flock; then
         exec {GM_LOCK_FD}>"$GM_LOCK_FILE" || return 0
         if ! flock -w "$timeout" "$GM_LOCK_FD"; then
-            err "عملیات دیگری در حال اجراست (قفل $GM_LOCK_FILE). دوباره تلاش کنید."
+            err "Another operation is running (lock $GM_LOCK_FILE). Try again."
             return 1
         fi
         GM_LOCK_HELD=1
@@ -218,7 +231,7 @@ gm_lock() {
         local lockdir="${GM_LOCK_FILE}.d"
         local waited=0
         while ! mkdir "$lockdir" 2>/dev/null; do
-            ((waited++ >= timeout)) && { err "قفل موجود است: $lockdir"; return 1; }
+            ((waited++ >= timeout)) && { err "Lock is held: $lockdir"; return 1; }
             sleep 1
         done
         GM_LOCK_HELD=1
@@ -235,8 +248,8 @@ gm_unlock() {
     GM_LOCK_HELD=0
 }
 
-# ---------- نمایش جدول ساده ----------
-# print_table "عنوان1|عنوان2" "a|b" "c|d"
+# ---------- Simple table ----------
+# print_table "col1|col2" "a|b" "c|d"
 print_table() {
     local header=$1; shift
     local -a rows=("$@")
@@ -262,7 +275,7 @@ print_table() {
     done
 }
 
-# ---------- تصویر/بازیابی ----------
+# ---------- Save / restore ----------
 save_stdin_to() {
     local path=$1 mode=${2:-600}
     local dir; dir=$(dirname "$path")
