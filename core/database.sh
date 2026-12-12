@@ -34,6 +34,12 @@ tunnel_exists() { [[ -f $(tunnel_path "$1") ]]; }
 tunnel_load() { db_require_json "$(tunnel_path "$1")"; jq . "$(tunnel_path "$1")"; }
 tunnel_field() { db_get "$(tunnel_path "$1")" "$2" "${3-}"; }
 
+tunnel_resolve() {
+    local name=${1-}
+    [[ -n $name ]] || die "نام تونل لازم است."
+    tunnel_exists "$name" || die "تونل $name یافت نشد."
+    printf '%s' "$name"
+}
 tunnel_save() {
     local name=$1
     v_name "$name" || return 1

@@ -22,7 +22,8 @@ for f in \
     core/database.sh core/network.sh core/firewall.sh core/backup.sh \
     modules/gre/subnet.sh modules/gre/interface.sh modules/gre/systemd.sh \
     modules/gre/create.sh modules/gre/manage.sh modules/gre/remote.sh \
-    modules/gre/diagnostics.sh \
+    modules/gre/diagnostics.sh modules/gre/server.sh modules/gre/migrate.sh \
+    modules/gre/multi.sh \
     modules/xui/api.sh modules/xui/panel.sh modules/xui/tunnel.sh \
     modules/xui/vless.sh modules/xui/outbound.sh modules/xui/routing.sh \
     modules/xui/mapping.sh modules/xui/diagnostics.sh \
@@ -52,6 +53,10 @@ GRE Tunnel Manager v$GM_VERSION — مدیریت تونل GRE و X-UI
   start|stop|restart <t>   مدیریت سرویس تونل
   test [tunnel]            تست تونل (بدون آرگومان: همه)
   remote <tunnel>          راهنمای سمت خارجی ([--print] برای متن اسکریپت)
+  server <sub>             سرورها: add|list|show|edit|probe|delete
+  mtunnel <sub>            تونل چندسروری: create|list|show|status|test|start|stop|restart|delete|deploy
+  topology                 نقشه سرورها و تونل‌ها
+  migrate                  مهاجرت داده‌های نسخه قبل به schema 2 (با بکاپ)
   panel <add|list|show|edit|delete|test> ...
   tunnel <add|list|show|edit|delete> ...
   vless <add|list|show|link|delete> ...
@@ -84,6 +89,10 @@ cmd_dispatch() {
         status) ensure_dirs; xui_status_all ;;
         list|ls) gre_list ;;
         add) gre_create "$@" ;;
+        server|srv) server_dispatch "$@" ;;
+        mtunnel|mt|multi) mtunnel_dispatch "$@" ;;
+        topology|topo) topology_show ;;
+        migrate) migrate_run "$@" ;;
         edit) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_edit "$1" ;;
         delete|del|rm) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_delete "$1" ;;
         start) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_start "$1" ;;

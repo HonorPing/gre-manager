@@ -18,6 +18,8 @@ backup_create() {
     cp -a "$GM_CONFIG_FILE" "$dir/config.json" 2>/dev/null || true
     cp -a "$GM_ALLOC_FILE" "$dir/allocations.json" 2>/dev/null || true
     [[ -d $GM_TUNNEL_DIR ]] && cp -a "$GM_TUNNEL_DIR" "$dir/tunnels" 2>/dev/null || true
+    [[ -d $GM_SERVER_DIR ]] && cp -a "$GM_SERVER_DIR" "$dir/servers" 2>/dev/null || true
+    [[ -f $GM_MIGRATE_LOG ]] && cp -a "$GM_MIGRATE_LOG" "$dir/migrations.json" 2>/dev/null || true
     [[ -d $GM_MAPPING_DIR ]] && cp -a "$GM_MAPPING_DIR" "$dir/mappings" 2>/dev/null || true
     [[ -d $GM_INBOUND_DIR ]] && cp -a "$GM_INBOUND_DIR" "$dir/inbounds" 2>/dev/null || true
     [[ -d $GM_OUTBOUND_DIR ]] && cp -a "$GM_OUTBOUND_DIR" "$dir/outbounds" 2>/dev/null || true
@@ -105,12 +107,14 @@ backup_restore() {
 
     [[ -f $root/config.json ]] && cp -f "$root/config.json" "$GM_CONFIG_FILE"
     [[ -f $root/allocations.json ]] && cp -f "$root/allocations.json" "$GM_ALLOC_FILE"
+    [[ -f $root/migrations.json ]] && cp -f "$root/migrations.json" "$GM_MIGRATE_LOG"
     local d
-    for d in tunnels mappings inbounds outbounds panels; do
+    for d in tunnels servers mappings inbounds outbounds panels; do
         if [[ -d $root/$d ]]; then
             local target
             case $d in
                 tunnels) target=$GM_TUNNEL_DIR ;;
+                servers) target=$GM_SERVER_DIR ;;
                 mappings) target=$GM_MAPPING_DIR ;;
                 inbounds) target=$GM_INBOUND_DIR ;;
                 outbounds) target=$GM_OUTBOUND_DIR ;;

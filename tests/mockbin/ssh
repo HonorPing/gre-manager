@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# mock ssh برای تست‌ها: فرمان را ثبت می‌کند و stdin (اسکریپت سمت خارجی) را ذخیره می‌کند.
+dir=${MOCK_SSH_STATE:-${TMP:-/tmp}/mock-ssh}
+mkdir -p "$dir" 2>/dev/null || true
+printf 'ssh %s\n' "$*" >>"$dir/log"
+if [[ ! -t 0 ]]; then
+    cat >"$dir/stdin.last" 2>/dev/null || true
+fi
+exit "${MOCK_SSH_RC:-0}"

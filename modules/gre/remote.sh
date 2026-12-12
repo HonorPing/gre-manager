@@ -16,7 +16,8 @@ remote_generate_script() {
     local name=$1
     tunnel_exists "$name" || die "تونل $name وجود ندارد."
     local iface iran_pub own_pub iran_gre foreign_gre subnet mtu ttl key
-    iface=$(remote_iface_name "$name")
+    iface=$(tunnel_field "$name" interface_foreign "")
+    [[ -n $iface ]] || iface=$(remote_iface_name "$name")
     iran_pub=$(tunnel_field "$name" local_public_ip)
     own_pub=$(tunnel_field "$name" remote_public_ip)
     iran_gre=$(tunnel_field "$name" local_ip)

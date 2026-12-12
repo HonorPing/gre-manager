@@ -39,8 +39,9 @@ subnet_conflicts() {
 }
 
 # تخصیص اولین /30 آزاد داخل range
+# alloc_reserve <name> [iran-server] [foreign-server]
 alloc_reserve() {
-    local name=$1 range
+    local name=$1 iran=${2-} foreign=${3-} range
     range=$(alloc_range)
     local base bits
     base=${range%/*}; bits=${range#*/}
@@ -59,13 +60,11 @@ alloc_reserve() {
         if ip_in_cidr "$cand" "127.0.0.0/8"; then continue; fi
         if alloc_network_used "$subnet" "$name"; then continue; fi
         if subnet_conflicts "$subnet" "$name"; then continue; fi
+        if alloc_conflicts_tunnels "$subnet" "$name"; then continue; fi
         local local_ip remote_ip
         local_ip=$(int_to_ip $(( $(ip_to_int "$cand") + 1 )))
         remote_ip=$(int_to_ip $(( $(ip_to_int "$cand") + 2 )))
-        jq --arg n "$name" --arg s "$subnet" --arg l "$local_ip" --arg r "$remote_ip" --arg t "$(now_ts)" \
-            '.allocations[$n] = {subnet:$s, local_ip:$l, remote_ip:$r, assigned_at:$t}' \
-            "$GM_ALLOC_FILE" >"$GM_ALLOC_FILE.tmp" && mv -f "$GM_ALLOC_FILE.tmp" "$GM_ALLOC_FILE"
-        chmod 600 "$GM_ALLOC_FILE"
+        alloc_assign "$name" "$subnet" "$local_ip" "$remote_ip" "$iran" "$foreign"
         printf '%s|%s|%s' "$subnet" "$local_ip" "$remote_ip"
         return 0
     done
@@ -80,11 +79,27 @@ alloc_network_used() {
 }
 
 alloc_assign() {
-    local name=$1 subnet=$2 local_ip=$3 remote_ip=$4
+    local name=$1 subnet=$2 local_ip=$3 remote_ip=$4 iran=${5-} foreign=${6-}
     jq --arg n "$name" --arg s "$subnet" --arg l "$local_ip" --arg r "$remote_ip" --arg t "$(now_ts)" \
-        '.allocations[$n] = {subnet:$s, local_ip:$l, remote_ip:$r, assigned_at:$t}' \
+        --arg ir "$iran" --arg fo "$foreign" \
+        ' .allocations[$n] = ({subnet:$s, local_ip:$l, remote_ip:$r, assigned_at:$t}
+            + (if $ir == "" then {} else {server_iran:$ir} end)
+            + (if $fo == "" then {} else {server_foreign:$fo} end))' \
         "$GM_ALLOC_FILE" >"$GM_ALLOC_FILE.tmp" && mv -f "$GM_ALLOC_FILE.tmp" "$GM_ALLOC_FILE"
     chmod 600 "$GM_ALLOC_FILE"
+}
+
+# تداخل زیرشبکه با رکورد تونل‌های دیگر (فارغ از سروری که روی آن هستند)
+alloc_conflicts_tunnels() {
+    local subnet=$1 me=${2-} name other
+    while read -r name; do
+        [[ -n $name ]] || continue
+        [[ $name == "$me" ]] && continue
+        other=$(tunnel_field "$name" subnet "")
+        [[ -n $other ]] || continue
+        cidr_overlap "$subnet" "$other" && return 0
+    done < <(tunnel_list)
+    return 1
 }
 
 alloc_release() {

@@ -6,6 +6,7 @@ GM_SCRIPT_NAME=${GM_SCRIPT_NAME:-gre-manager}
 # مسیرها (قابل بازنویسی با متغیر محیطی برای تست)
 GM_ETC=${GM_ETC:-/etc/gre-manager}
 GM_TUNNEL_DIR=$GM_ETC/tunnels
+GM_SERVER_DIR=$GM_ETC/servers
 GM_XUI_DIR=$GM_ETC/xui
 GM_PANEL_DIR=$GM_XUI_DIR/panels
 GM_INBOUND_DIR=$GM_XUI_DIR/inbounds
@@ -16,6 +17,7 @@ GM_BACKUP_DIR=$GM_ETC/backups
 GM_STATE_DIR=$GM_ETC/state
 GM_CONFIG_FILE=$GM_ETC/config.json
 GM_ALLOC_FILE=$GM_STATE_DIR/allocations.json
+GM_MIGRATE_LOG=$GM_STATE_DIR/migrations.json
 GM_LOG_DIR=${GM_LOG_DIR:-/var/log/gre-manager}
 GM_LOG_FILE=$GM_LOG_DIR/gre-manager.log
 GM_LIB_DIR=${GM_LIB_DIR:-/usr/local/lib/gre-manager}
@@ -36,7 +38,7 @@ GM_DEF_INSTALL_SOURCE=""
 GM_DEF_FORWARD_STRATEGY="AsIs"
 
 ensure_dirs() {
-    mkdir -p "$GM_ETC" "$GM_TUNNEL_DIR" "$GM_STATE_DIR" "$GM_XUI_DIR" \
+    mkdir -p "$GM_ETC" "$GM_TUNNEL_DIR" "$GM_SERVER_DIR" "$GM_STATE_DIR" "$GM_XUI_DIR" \
              "$GM_PANEL_DIR" "$GM_INBOUND_DIR" "$GM_OUTBOUND_DIR" \
              "$GM_MAPPING_DIR" "$GM_COOKIE_DIR" "$GM_BACKUP_DIR" 2>/dev/null || true
     chmod 700 "$GM_ETC" "$GM_XUI_DIR" "$GM_PANEL_DIR" "$GM_COOKIE_DIR" 2>/dev/null || true

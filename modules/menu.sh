@@ -40,6 +40,10 @@ menu_main() {
  17) بازیابی پشتیبان
  18) لاگ‌ها
  19) تنظیمات
+ 20) مدیریت سرورها (ایران/خارج)
+ 21) تونل چندسروری
+ 22) توپولوژی شبکه
+ 23) مهاجرت داده‌ها به نسخه چندسروری
   0) خروج
 MENU
         local choice
@@ -64,6 +68,10 @@ MENU
             17) menu_restore ;;
             18) menu_logs ;;
             19) menu_settings ;;
+            20) menu_server ;;
+            21) menu_mtunnel ;;
+            22) topology_show; pause ;;
+            23) migrate_run --yes; pause ;;
             0|q|exit) exit 0 ;;
             *) warn "گزینه نامعتبر."; sleep 1 ;;
         esac
@@ -298,6 +306,75 @@ menu_logs() {
         3) log_clear ;;
     esac
     pause
+}
+
+menu_server() {
+    while true; do
+        menu_header
+        cat <<'MENU'
+  --- مدیریت سرورها ---
+  1) فهرست سرورها
+  2) افزودن سرور
+  3) جزئیات سرور
+  4) ویرایش سرور
+  5) بررسی وضعیت سرور
+  6) حذف سرور
+  0) بازگشت
+MENU
+        local ch
+        read -r -p "انتخاب: " ch || return 0
+        case $ch in
+            1) server_list_cmd; pause ;;
+            2) server_add; pause ;;
+            3) _menu_pick_server && { server_show_cmd "$PICK_VALUE"; pause; } ;;
+            4) _menu_pick_server && { server_edit "$PICK_VALUE"; pause; } ;;
+            5) _menu_pick_server && { server_probe "$PICK_VALUE"; pause; } ;;
+            6) _menu_pick_server && { server_delete "$PICK_VALUE"; pause; } ;;
+            0) return 0 ;;
+            *) warn "گزینه نامعتبر."; sleep 1 ;;
+        esac
+    done
+}
+
+_menu_pick_server() {
+    local -a ids=()
+    mapfile -t ids < <(server_list)
+    ((${#ids[@]})) || { warn "هیچ سروری ثبت نشده است."; return 1; }
+    if ((${#ids[@]} == 1)); then
+        PICK_VALUE=${ids[0]}
+        return 0
+    fi
+    pick "انتخاب سرور:" "${ids[@]}"
+}
+
+menu_mtunnel() {
+    while true; do
+        menu_header
+        cat <<'MENU'
+  --- تونل چندسروری ---
+  1) ساخت تونل بین دو سرور
+  2) فهرست تونل‌ها
+  3) وضعیت همه تونل‌ها
+  4) تست/عیب‌یابی یک تونل
+  5) شروع/توقف/ری‌استارت یک تونل
+  6) حذف تونل
+  7) اجرای سمت خارجی روی سرور خارجی (SSH)
+  0) بازگشت
+MENU
+        local ch
+        read -r -p "انتخاب: " ch || return 0
+        case $ch in
+            1) mtunnel_create; pause ;;
+            2) mtunnel_list; pause ;;
+            3) mtunnel_status; pause ;;
+            4) _menu_pick_tunnel && { mtunnel_test "$PICK_VALUE"; pause; } ;;
+            5) menu_service_tunnel ;;
+            6) _menu_pick_tunnel && { mtunnel_delete "$PICK_VALUE"; pause; } ;;
+            7) _menu_pick_tunnel && { mtunnel_deploy "$PICK_VALUE"; pause; } ;;
+            0) return 0 ;;
+            *) warn "گزینه نامعتبر."; sleep 1 ;;
+        esac
+    done
 }
 
 menu_settings() {

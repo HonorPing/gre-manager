@@ -20,6 +20,8 @@ export GM_LOCK_FILE="$TMP/lock" GM_SYSCTL_FILE="$TMP/sysctl.conf" GM_BIN_DIR="$T
 export GM_ALLOW_NONROOT=1
 export MOCK_IP_STATE="$TMP/mock-ip" MOCK_IPT_STATE="$TMP/mock-ipt"
 export MOCK_SYSTEM_STATE="$TMP/mock-sys" MOCK_PUBLIC_IP=198.51.100.1
+export GM_ALLOC_FILE="$TMP/etc/state/allocations.json"
+export MOCK_SSH_STATE="$TMP/mock-ssh"
 mkdir -p "$GM_BIN_DIR" "$TMP/remotelib" "$TMP/remoteunit"
 ln -sf "$ROOT/gre-manager" "$GM_BIN_DIR/gre-manager"
 
@@ -188,6 +190,117 @@ assert_no_file "interface سمت خارج حذف شد" "$MOCK_IP_STATE/links/gir
 assert_fail "status بعد از down شکست می‌خورد" RI --name gre-de --status
 assert_ok "حذف کامل" RI --name gre-de --uninstall
 assert_no_file "اسکریپت سمت خارج پاک شد" "$RSCRIPT"
+
+# ---------------------------------------------------------------- چندسروری
+section "رجیستری سرورها"
+assert_ok "server add iran-1 (ایران، همین میزبان)" gm server add --id iran-1 --role iran --public-ip 198.51.100.1
+assert_ok "server add de-1 (خارج)" gm server add --id de-1 --role foreign --public-ip 203.0.113.9
+assert_ok "server add fr-1 با SSH" gm server add --id fr-1 --role foreign --public-ip 192.0.2.77 \
+    --ssh-host 192.0.2.77 --ssh-user root --ssh-port 22
+SRV=$GM_ETC/servers/iran-1.json
+assert_file "رکورد سرور ذخیره شد" "$SRV"
+assert_json "نقش سرور" "$SRV" '.role' "iran"
+assert_json "IP عمومی سرور" "$SRV" '.public_ip' "198.51.100.1"
+assert_json "SSH برای fr-1 فعال شد" "$GM_ETC/servers/fr-1.json" '.ssh.enabled' "true"
+assert_json "SSH برای de-1 خاموش است" "$GM_ETC/servers/de-1.json" '.ssh.enabled' "false"
+assert_fail "نقش نامعتبر رد می‌شود" gm server add --id bad-1 --role moon --public-ip 203.0.113.30
+assert_fail "شناسه تکراری رد می‌شود" gm server add --id iran-1 --role iran --public-ip 203.0.113.31
+assert_fail "IP عمومی نامعتبر رد می‌شود" gm server add --id bad-2 --role foreign --public-ip 999.1.1.1
+assert_contains "server list سرورها را نشان می‌دهد" "$(gm server list 2>&1)" "de-1"
+assert_contains "server list --role فقط خارجی‌ها" "$(gm server list --role foreign 2>&1 | grep -c 'iran-1' || true)" "0"
+assert_ok "server probe سرور محلی" gm server probe iran-1
+assert_json "وضعیت سرور محلی = local" "$SRV" '.status' "local"
+assert_ok "server edit یادداشت" gm server edit de-1 --notes "test-foreign"
+assert_json "یادداشت ذخیره شد" "$GM_ETC/servers/de-1.json" '.notes' "test-foreign"
+assert_ok "server show" gm server show de-1
+
+section "مهاجرت به schema 2"
+assert_json "gre-de قبل از مهاجرت schema ندارد" "$REC" '.schema_version' "null"
+assert_ok "migrate --dry-run" gm migrate --dry-run
+assert_json "dry-run چیزی را تغییر نداد" "$REC" '.schema_version' "null"
+assert_ok "migrate" gm migrate --yes
+assert_json "schema_version = 2" "$REC" '.schema_version' "2"
+assert_json "سرور ایران به رکورد اضافه شد" "$REC" '.server_iran' "iran-1"
+assert_json "سرور خارج به رکورد اضافه شد" "$REC" '.server_foreign' "de-1"
+assert_json "interface_foreign پر شد" "$REC" '.interface_foreign' "gir-de"
+assert_json "فیلد قدیمی local_ip حفظ شد" "$REC" '.local_ip' "10.10.0.1"
+assert_json "فیلد قدیمی subnet حفظ شد" "$REC" '.subnet' "10.10.0.0/30"
+bcount=$(find "$GM_ETC/backups" -name '*.tar.gz' | wc -l)
+assert_eq "قبل از مهاجرت بکاپ گرفته شد" "2" "$bcount"
+assert_ok "migrate دوباره (idempotent)" gm migrate --yes
+assert_contains "پیام idempotent" "$(gm migrate --yes 2>&1)" "schema 2"
+
+section "تونل چندسروری (۱ ایران، چند خارج)"
+assert_ok "mtunnel create gre-a (de-1)" gm mtunnel create --name gre-a --iran iran-1 --foreign de-1 -y
+MTA=$GM_ETC/tunnels/gre-a.json
+assert_json "سرور ایران تونل" "$MTA" '.server_iran' "iran-1"
+assert_json "سرور خارج تونل" "$MTA" '.server_foreign' "de-1"
+assert_json "interface سمت خارج" "$MTA" '.interface_foreign' "gf-a"
+assert_json "زیرشبکه بعدی آزاد" "$MTA" '.subnet' "10.10.0.4/30"
+assert_contains "زیرشبکه در دفتر تخصیص ثبت شد" "$(cat "$GM_ALLOC_FILE")" '"server_foreign": "de-1"'
+assert_contains "GRE سمت ایران ساخته شد" "$(cat "$IPLOG")" "ip link add gre-a type gre local 198.51.100.1 remote 203.0.113.9"
+assert_ok "mtunnel create gre-b (fr-1)" gm mtunnel create --name gre-b --iran iran-1 --foreign fr-1 -y
+assert_json "زیرشبکه gre-b" "$GM_ETC/tunnels/gre-b.json" '.subnet' "10.10.0.8/30"
+assert_ok "mtunnel create gre-c با زیرشبکه دستی" gm mtunnel create --name gre-c --iran iran-1 --foreign de-1 --subnet 10.10.0.100/30 -y
+assert_json "زیرشبکه دستی نرمال شد" "$GM_ETC/tunnels/gre-c.json" '.subnet' "10.10.0.100/30"
+assert_eq "همه زیرشبکه‌ها در دفتر یکتا هستند" "true" \
+    "$(jq -r '.allocations|to_entries|map(.value.subnet)|(.|length) == ((.|unique)|length)' "$GM_ALLOC_FILE")"
+assert_fail "زیرشبکه تکراری بین دو سرور رد می‌شود" gm mtunnel create --name gre-dup2 --iran iran-1 --foreign de-1 --subnet 10.10.0.0/30 -y
+assert_fail "سرور ثبت‌نشده رد می‌شود" gm mtunnel create --name gre-nosrv --iran iran-1 --foreign de-9 -y
+assert_fail "نقش اشتباه سرور رد می‌شود" gm mtunnel create --name gre-wrong --iran de-1 --foreign fr-1 -y
+assert_fail "interface تکراری رد می‌شود" gm mtunnel create --name gre-ifd --iran iran-1 --foreign de-1 --interface gre-a -y
+
+section "چند ایران / چند خارج"
+assert_ok "server add iran-2" gm server add --id iran-2 --role iran --public-ip 203.0.113.50
+assert_ok "mtunnel create gre-x روی iran-2" gm mtunnel create --name gre-x --iran iran-2 --foreign de-1 -y
+assert_json "تونل iran-2 محلی اجرا نمی‌شود" "$GM_ETC/tunnels/gre-x.json" '.managed_locally' "false"
+assert_no_file "برای تونل غیرمحلی interface ساخته نشد" "$MOCK_IP_STATE/links/gre-x"
+assert_fail "start روی تونل غیرمحلی رد می‌شود" gm mtunnel start gre-x
+assert_fail "delete سرور در حال استفاده رد می‌شود" gm server delete de-1
+assert_ok "server delete --force" gm server delete iran-2 --force
+assert_file "رکورد تونل با حذف سرور پاک نمی‌شود" "$GM_ETC/tunnels/gre-x.json"
+
+section "فهرست، توپولوژی و وضعیت"
+LISTOUT=$(gm mtunnel list 2>&1)
+assert_contains "list تونل چندسروری gre-a" "$LISTOUT" "gre-a"
+assert_contains "list ستون ایران" "$LISTOUT" "iran-1"
+FILTERED=$(gm mtunnel list --foreign fr-1 2>&1)
+assert_contains "فیلتر --foreign gre-b" "$FILTERED" "gre-b"
+if [[ $FILTERED == *gre-a* ]]; then flunk "فیلتر --foreign gre-a را نشان نداد"; else pass "فیلتر --foreign gre-a را نشان نمی‌دهد"; fi
+TOPO=$(gm topology 2>&1)
+assert_contains "توپولوژی سرور ایران" "$TOPO" "iran-1"
+assert_contains "توپولوژی مسیر تونل" "$TOPO" "gre-a → de-1"
+assert_contains "توپولوژی سرور خارج" "$TOPO" "de-1"
+assert_ok "mtunnel show gre-a" gm mtunnel show gre-a
+assert_ok "mtunnel status gre-a" gm mtunnel status gre-a
+assert_ok "mtunnel test gre-a (پینگ mock)" gm mtunnel test gre-a
+
+section "ری‌استارت و حذف فقط همان تونل"
+restart_before=$(grep -cF 'gre-b' "$IPLOG" || true)
+assert_ok "mtunnel restart gre-a" gm mtunnel restart gre-a
+restart_after=$(grep -cF 'gre-b' "$IPLOG" || true)
+assert_eq "ری‌استارت gre-a به gre-b دست نزد" "$restart_before" "$restart_after"
+assert_ok "mtunnel stop gre-a" gm mtunnel stop gre-a
+assert_no_file "interface gre-a پایین آمد" "$MOCK_IP_STATE/links/gre-a"
+assert_file "interface gre-b دست‌نخورده ماند" "$MOCK_IP_STATE/links/gre-b"
+assert_ok "mtunnel start gre-a" gm mtunnel start gre-a
+assert_ok "mtunnel delete gre-c -y" gm mtunnel delete gre-c -y
+assert_no_file "رکورد gre-c حذف شد" "$GM_ETC/tunnels/gre-c.json"
+assert_json "زیرشبکه gre-c آزاد شد" "$GM_ALLOC_FILE" '.allocations|has("gre-c")' "false"
+assert_file "رکورد gre-a دست‌نخورده" "$MTA"
+assert_file "interface gre-a دست‌نخورده" "$MOCK_IP_STATE/links/gre-a"
+assert_file "interface gre-b دست‌نخورده" "$MOCK_IP_STATE/links/gre-b"
+assert_ok "ساخت دوباره gre-c با همان زیرشبکه" gm mtunnel create --name gre-c --iran iran-1 --foreign de-1 --subnet 10.10.0.100/30 -y
+assert_ok "حذف دوباره gre-c" gm mtunnel delete gre-c -y
+
+section "اجرای سمت خارجی روی سرور خارجی (SSH)"
+assert_ok "mtunnel deploy gre-b روی fr-1" gm mtunnel deploy gre-b -y
+SSHLOG="$MOCK_SSH_STATE/log"
+assert_file "فراخوانی ssh ثبت شد" "$SSHLOG"
+assert_contains "ssh به میزبان خارجی" "$(cat "$SSHLOG")" "root@192.0.2.77"
+assert_contains "اسکریپت از stdin اجرا شد" "$(tail -1 "$SSHLOG")" "bash -s"
+assert_contains "اسکریپت سمت خارجی در stdin ارسال شد" "$(cat "$MOCK_SSH_STATE/stdin.last" 2>/dev/null)" "IFACE="
+assert_fail "deploy روی سرور بدون SSH شکست می‌خورد" gm mtunnel deploy gre-a -y
 
 # ---------------------------------------------------------------- نتیجه
 section "نتیجه"

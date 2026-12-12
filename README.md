@@ -160,6 +160,10 @@ gre-manager start|stop|restart <n>   کنترل سرویس
 gre-manager delete <name>            حذف تونل (interface + unit + قواعد)
 gre-manager test [name]              تست تونل(ها)
 gre-manager remote <name> [--print]  دستورهای سمت خارج
+gre-manager server <add|list|show|edit|probe|delete>   رجیستری سرورهای ایران/خارج
+gre-manager mtunnel <create|list|show|status|test|start|stop|restart|delete|deploy>
+gre-manager topology                 نقشه سرورها و تونل‌ها
+gre-manager migrate [--dry-run]      مهاجرت داده نسخه ۱ به schema 2 (با بکاپ)
 gre-manager panel <add|list|show|edit|delete|test>
 gre-manager tunnel <add|list|show|edit|delete>
 gre-manager vless <add|list|show|link|delete>
@@ -190,6 +194,49 @@ gre-manager settings                 تنظیمات
 
 ---
 
+## چند سرور، چند تونل
+
+هر تونل می‌تواند بین دو سرور ثبت‌شده ساخته شود: یکی ایران و یکی خارج. یک سرور ایران می‌تواند
+چند سرور خارج داشته باشد و روی هر جفت سرور چند تونل مستقل ساخته شود؛ هر تونل interface،
+سرویس systemd، قواعد فایروال و زیرشبکه جدا دارد، پس ری‌استارت یا حذف یکی به بقیه دست نمی‌زند.
+
+```bash
+# ۱) ثبت سرورها (IP عمومی + اختیاری SSH)
+sudo gre-manager server add --id iran-1 --role iran --public-ip 203.0.113.5
+sudo gre-manager server add --id de-1   --role foreign --public-ip 198.51.100.9 \
+     --ssh-host 198.51.100.9 --ssh-user root --ssh-key /root/.ssh/id_ed25519
+
+# ۲) ساخت تونل (زیرشبکه خودکار یا دستی)
+sudo gre-manager mtunnel create --name gre-de --iran iran-1 --foreign de-1
+
+# ۳) اجرای سمت خارجی روی سرور خارجی (اگر SSH فعال باشد)
+sudo gre-manager mtunnel deploy gre-de
+
+# وضعیت
+sudo gre-manager mtunnel list --foreign de-1
+sudo gre-manager mtunnel status gre-de
+sudo gre-manager topology
+```
+
+تونل‌هایی که سرور ایرانشان همین میزبان نیست، فقط ثبت می‌شوند و هیچ تغییر شبکه‌ای روی این
+میزبان انجام نمی‌دهند؛ عملیات محلی (`start/stop/test`) برای آن‌ها پیام خطای روشن می‌دهد.
+گزینه‌های `mtunnel create`: `--interface`، `--foreign-interface`، `--subnet`، `--mtu`،
+`--ttl`، `--key`، `--no-start`، `--no-firewall`، `-y`.
+
+### مهاجرت از نسخه قبل
+
+```bash
+sudo gre-manager migrate --dry-run   # فقط نمایش نقشه مهاجرت
+sudo gre-manager migrate             # بکاپ + ارتقا به schema 2
+```
+
+مهاجرت هیچ فیلد قبلی را حذف یا بازنویسی نمی‌کند: فقط `schema_version`، `server_iran`،
+`server_foreign`، `interface_iran` و `interface_foreign` اضافه می‌شوند و سرورها از روی
+IP عمومی همان رکوردها ساخته می‌شوند. اجرای دوباره بی‌خطر است و قبل از تغییر، آرشیو
+`pre-migrate` گرفته می‌شود.
+
+---
+
 ## تنظیمات
 
 `sudo gre-manager settings` این مقادیر را در `/etc/gre-manager/config.json` نگه می‌دارد:
@@ -213,11 +260,13 @@ gre-manager settings                 تنظیمات
 /etc/gre-manager/
 ├── config.json              تنظیمات
 ├── tunnels/<name>.json      رکورد هر تونل
+├── servers/<id>.json        سرورهای ایران/خارج (schema 2)
 ├── xui/panels/              پنل‌ها (رمز در فایل با مجوز 600)
 ├── xui/inbounds/            رکورد inbound ها
 ├── xui/outbounds/           رکورد outbound ها
 ├── xui/mappings/            زنجیره‌های سرویس
 ├── state/allocations.json   زیرشبکه‌های تخصیص‌یافته
+├── state/migrations.json    تاریخچه مهاجرت‌ها
 └── backups/                 پشتیبان‌های JSON
 ```
 
