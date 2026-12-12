@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# تست‌های واحد و یکپارچه GRE Tunnel Manager
+# اجرا بدون root: ip، iptables، systemctl، ping و sysctl با mock جایگزین می‌شوند.
+#
+#   bash tests/run.sh
+#   bash tests/run.sh --shellcheck     # اجرای shellcheck هم (اگر نصب باشد)
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+RUN_SHELLCHECK=0
+[[ ${1:-} == "--shellcheck" ]] && RUN_SHELLCHECK=1
+
+TMP=$(mktemp -d)
+cleanup() { rm -rf "$TMP"; }
+trap cleanup EXIT
+
+export PATH="$ROOT/tests/mockbin:$PATH"
+export GM_ETC="$TMP/etc" GM_LOG_DIR="$TMP/log" GM_SYSTEMD_DIR="$TMP/systemd"
+export GM_LOCK_FILE="$TMP/lock" GM_SYSCTL_FILE="$TMP/sysctl.conf" GM_BIN_DIR="$TMP/bin"
+export GM_ALLOW_NONROOT=1
+export MOCK_IP_STATE="$TMP/mock-ip" MOCK_IPT_STATE="$TMP/mock-ipt"
+export MOCK_SYSTEM_STATE="$TMP/mock-sys" MOCK_PUBLIC_IP=198.51.100.1
+mkdir -p "$GM_BIN_DIR" "$TMP/remotelib" "$TMP/remoteunit"
+ln -sf "$ROOT/gre-manager" "$GM_BIN_DIR/gre-manager"
+
+PASS=0 FAIL=0
+FAILED=()
+pass() { PASS=$((PASS + 1)); printf '  \033[32mPASS\033[0m %s\n' "$1"; }
+flunk() {
+    FAIL=$((FAIL + 1)); FAILED+=("$1")
+    printf '  \033[31mFAIL\033[0m %s\n' "$1"
+    [[ -n ${2:-} ]] && printf '       %s\n' "$2"
+}
+section() { printf '\n\033[1m%s\033[0m\n' "$1"; }
+
+gm() { "$ROOT/gre-manager" "$@" </dev/null; }
+
+assert_ok() {
+    local name=$1; shift
+    local out rc
+    out=$("$@" 2>&1); rc=$?
+    if (( rc == 0 )); then pass "$name"; else flunk "$name" "خروج با کد $rc: $(printf '%s' "$out" | tail -2 | tr '\n' ' ')"; fi
+}
+assert_fail() {
+    local name=$1; shift
+    local out rc
+    out=$("$@" 2>&1); rc=$?
+    if (( rc != 0 )); then pass "$name"; else flunk "$name" "باید شکست می‌خورد ولی با کد 0 تمام شد"; fi
+}
+assert_eq() {
+    local name=$1 want=$2 got=$3
+    if [[ $want == "$got" ]]; then pass "$name"; else flunk "$name" "انتظار '$want' دریافت '$got'"; fi
+}
+assert_contains() {
+    local name=$1 hay=$2 needle=$3
+    if [[ $hay == *"$needle"* ]]; then pass "$name"; else flunk "$name" "«$needle» پیدا نشد"; fi
+}
+assert_file() {
+    if [[ -f $2 ]]; then pass "$1"; else flunk "$1" "فایل نیست: $2"; fi
+}
+assert_no_file() {
+    if [[ ! -e $2 ]]; then pass "$1"; else flunk "$1" "فایل نباید می‌بود: $2"; fi
+}
+assert_json() {
+    local name=$1 file=$2 filter=$3 want=$4 got
+    got=$(jq -r "$filter" "$file" 2>/dev/null)
+    assert_eq "$name" "$want" "$got"
+}
+ipt_count() {
+    local n
+    n=$(grep -cF -- "$1" "$MOCK_IPT_STATE/rules" 2>/dev/null || true)
+    printf '%s' "${n:-0}"
+}
+
+# ---------------------------------------------------------------- سینتکس
+section "سینتکس و static analysis"
+syntax_bad=0
+while IFS= read -r f; do
+    bash -n "$f" 2>/dev/null || { syntax_bad=$((syntax_bad + 1)); flunk "bash -n $f"; }
+done < <(printf '%s\n' "$ROOT"/gre-manager "$ROOT"/*.sh "$ROOT"/core/*.sh "$ROOT"/modules/*.sh "$ROOT"/modules/*/*.sh)
+(( syntax_bad == 0 )) && pass "bash -n روی همه اسکریپت‌ها ($(printf '%s\n' "$ROOT"/gre-manager "$ROOT"/*.sh "$ROOT"/core/*.sh "$ROOT"/modules/*.sh "$ROOT"/modules/*/*.sh | wc -l) فایل)"
+
+if (( RUN_SHELLCHECK )); then
+    SC=$(command -v shellcheck || true)
+    if [[ -n $SC ]]; then
+        if out=$("$SC" -x -S error "$ROOT"/gre-manager "$ROOT"/*.sh "$ROOT"/core/*.sh "$ROOT"/modules/*.sh "$ROOT"/modules/*/*.sh 2>&1); then
+            pass "shellcheck -S error بدون خطا"
+        else
+            flunk "shellcheck -S error" "$out"
+        fi
+    else
+        printf '  \033[33mSKIP\033[0m shellcheck نصب نیست\n'
+    fi
+fi
+
+# ---------------------------------------------------------------- پایه
+section "دستورهای پایه"
+assert_eq "version با فایل VERSION یکی است" "$(cat "$ROOT/VERSION")" "$(gm version | awk '{print $NF}' | sed 's/^v//')"
+out=$(gm --help 2>&1)
+assert_contains "help دستور map را نشان می‌دهد" "$out" "map"
+assert_contains "help دستور tunnel را نشان می‌دهد" "$out" "tunnel"
+assert_ok "settings اجرا می‌شود" gm settings
+assert_contains "settings مقدار MTU را نشان می‌دهد" "$(gm settings 2>&1)" "MTU"
+assert_json "تنظیمات MTU پیش‌فرض" "$GM_ETC/config.json" '.mtu' "1390"
+
+# ---------------------------------------------------------------- تونل
+section "ایجاد تونل"
+assert_ok "add gre-de" gm add --name gre-de --remote-ip 203.0.113.9 -y
+REC=$GM_ETC/tunnels/gre-de.json
+assert_file "رکورد تونل ذخیره شد" "$REC"
+assert_json "interface" "$REC" '.interface' "gre-de"
+assert_json "زیرشبکه تخصیص‌یافته" "$REC" '.subnet' "10.10.0.0/30"
+assert_json "IP تونل ایران" "$REC" '.local_ip' "10.10.0.1"
+assert_json "IP تونل خارج" "$REC" '.remote_ip' "10.10.0.2"
+assert_json "MTU ذخیره شد" "$REC" '.mtu' "1390"
+assert_json "TTL ذخیره شد" "$REC" '.ttl' "64"
+
+IPLOG=$MOCK_IP_STATE/invocations.log
+assert_contains "دستور ip link add درست ساخته شد" "$(cat "$IPLOG")" \
+    "ip link add gre-de type gre local 198.51.100.1 remote 203.0.113.9 ttl 64 mtu 1390"
+assert_contains "آدرس /30 روی interface تنظیم شد" "$(cat "$MOCK_IP_STATE"/addrs/gre-de 2>/dev/null)" "10.10.0.1/30"
+assert_contains "مسیر /32 به سمت خارج اضافه شد" "$(cat "$IPLOG")" "ip route replace 10.10.0.2/32 dev gre-de"
+assert_eq "دو قاعده iptables برای تونل اضافه شد" "2" "$(ipt_count 'gm-gre:gre-de')"
+assert_contains "قاعده پروتکل gre از IP خارجی" "$(cat "$MOCK_IPT_STATE/rules")" "-p gre -s 203.0.113.9"
+assert_file "اسکریپت سمت خارجی تولید شد" "$GM_ETC/remote/gre-de-remote.sh"
+assert_contains "اسکریپت خارجی IP تونل را دارد" "$(cat "$GM_ETC/remote/gre-de-remote.sh")" "10.10.0.1"
+
+section "تخصیص زیرشبکه و idempotency"
+assert_ok "add gre-tr (زیرشبکه دوم)" gm add --name gre-tr --remote-ip 203.0.113.10 -y
+assert_json "زیرشبکه دوم متفاوت است" "$GM_ETC/tunnels/gre-tr.json" '.subnet' "10.10.0.4/30"
+assert_ok "restart gre-de" gm restart gre-de
+assert_eq "قواعد iptables تکراری نشد" "2" "$(ipt_count 'gm-gre:gre-de')"
+assert_eq "آدرس فقط یک بار ثبت شد" "1" "$(grep -cF '10.10.0.1/30' "$MOCK_IP_STATE"/addrs/gre-de)"
+
+section "اعتبارسنجی ورودی"
+assert_fail "نام نامعتبر رد می‌شود" gm add --name "bad name" --remote-ip 203.0.113.20 -y
+assert_fail "نام با دو خط تیره رد می‌شود" gm add --name "gre--bad" --remote-ip 203.0.113.21 -y
+assert_fail "IP نامعتبر رد می‌شود" gm add --name gre-bad --remote-ip 999.0.0.1 -y
+assert_fail "IP یکسان ایران و خارج رد می‌شود" gm add --name gre-same --remote-ip 198.51.100.1 -y
+assert_fail "زیرشبکه تکراری رد می‌شود" gm add --name gre-dup --remote-ip 203.0.113.22 --subnet 10.10.0.0/30 -y
+assert_fail "MTU خارج از بازه رد می‌شود" gm add --name gre-mtu --remote-ip 203.0.113.23 --mtu 100 -y
+
+section "تست و حذف"
+assert_ok "test gre-de (پینگ mock)" gm test gre-de
+assert_ok "delete gre-tr" bash -c 'printf "1\ny\n" | "$1" delete gre-tr' _ "$ROOT/gre-manager"
+assert_no_file "رکورد gre-tr حذف شد" "$GM_ETC/tunnels/gre-tr.json"
+assert_contains "interface gre-tr حذف شد" "$(cat "$IPLOG")" "ip link del gre-tr"
+assert_no_file "interface gre-tr در mock نیست" "$MOCK_IP_STATE/links/gre-tr"
+assert_no_file "قاعده iptables gre-tr حذف شد" "$MOCK_IPT_STATE/rules.keep"
+out=$(gm list 2>&1)
+assert_contains "list فقط gre-de را دارد" "$out" "gre-de"
+if [[ $out == *gre-tr* ]]; then flunk "gre-tr در list نیست"; else pass "gre-tr در list نیست"; fi
+
+# ---------------------------------------------------------------- توابع شبکه
+section "توابع شبکه"
+net_out=$(bash -c "set -uo pipefail; . '$ROOT/core/network.sh'; echo \"\$(ip_to_int 10.10.0.1) \$(int_to_ip 168427521) \$(cidr_mask 30) \$(ip_to_int 255.255.255.255)\"" 2>&1)
+assert_eq "ip_to_int / int_to_ip / cidr_mask" "168427521 10.10.0.1 4294967292 4294967295" "$net_out"
+
+# ---------------------------------------------------------------- پشتیبان
+section "پشتیبان‌گیری"
+assert_ok "backup" gm backup
+bcount=$(find "$GM_ETC/backups" -name '*.tar.gz' | wc -l)
+assert_eq "یک آرشیو ساخته شد" "1" "$bcount"
+bad_json=0
+while IFS= read -r f; do jq empty "$f" 2>/dev/null || bad_json=$((bad_json + 1)); done < <(find "$GM_ETC" -name '*.json')
+assert_eq "همه فایل‌های JSON معتبرند" "0" "$bad_json"
+
+# ---------------------------------------------------------------- remote-install
+section "نصب سمت خارجی (remote-install.sh)"
+RI() {
+    env GM_REMOTE_LIB="$TMP/remotelib" GM_REMOTE_UNIT_DIR="$TMP/remoteunit" GM_ALLOW_NONROOT=1 \
+        bash "$ROOT/remote-install.sh" "$@"
+}
+assert_fail "IP نامعتبر رد می‌شود" RI --name gre-de --iran-ip 1.2.3.999 --iran-gre 10.10.0.1 --foreign-gre 10.10.0.2
+assert_fail "بدون نام رد می‌شود" RI --iran-ip 203.0.113.5 --iran-gre 10.10.0.1 --foreign-gre 10.10.0.2
+assert_ok "نصب سمت خارجی" RI --name gre-de --iran-ip 203.0.113.5 --iran-gre 10.10.0.1 --foreign-gre 10.10.0.2
+RSCRIPT=$TMP/remotelib/gre-de-remote.sh
+assert_file "اسکریپت پایدار ساخته شد" "$RSCRIPT"
+assert_contains "interface سمت خارج gir-de است" "$(cat "$RSCRIPT")" "IFACE='gir-de'"
+assert_contains "دستور GRE سمت خارج اجرا شد" "$(cat "$IPLOG")" \
+    "ip link add gir-de type gre local 198.51.100.1 remote 203.0.113.5 ttl 64 mtu 1390"
+assert_eq "قواعد سمت خارج اضافه شد" "2" "$(ipt_count 'gm-gre:gre-de:remote')"
+assert_ok "اجرای دوباره (idempotent)" RI --name gre-de --iran-ip 203.0.113.5 --iran-gre 10.10.0.1 --foreign-gre 10.10.0.2
+assert_eq "اجرای دوباره قاعده تکراری نساخت" "2" "$(ipt_count 'gm-gre:gre-de:remote')"
+assert_ok "وضعیت سمت خارج" RI --name gre-de --status
+assert_ok "خاموش کردن" RI --name gre-de --down
+assert_no_file "interface سمت خارج حذف شد" "$MOCK_IP_STATE/links/gir-de"
+assert_fail "status بعد از down شکست می‌خورد" RI --name gre-de --status
+assert_ok "حذف کامل" RI --name gre-de --uninstall
+assert_no_file "اسکریپت سمت خارج پاک شد" "$RSCRIPT"
+
+# ---------------------------------------------------------------- نتیجه
+section "نتیجه"
+printf 'PASS=%d FAIL=%d\n' "$PASS" "$FAIL"
+if (( FAIL )); then
+    printf '\nتست‌های ناموفق:\n'
+    printf '  - %s\n' "${FAILED[@]}"
+    exit 1
+fi
+printf '\033[32mهمه تست‌ها موفق بودند.\033[0m\n'

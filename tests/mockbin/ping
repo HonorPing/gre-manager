@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# mock ping — نتیجه با MOCK_PING_RC کنترل می‌شود (پیش‌فرض موفق)
+set -u
+exit "${MOCK_PING_RC:-0}"

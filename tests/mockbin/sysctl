@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# mock sysctl
+set -u
+printf '%s\n' "$*"
+exit 0

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# mock iptables — فهرست قواعد واقعی را در $MOCK_IPT_STATE/rules نگه می‌دارد
+set -u
+S=${MOCK_IPT_STATE:?MOCK_IPT_STATE تنظیم نشده}
+mkdir -p "$S"
+R=$S/rules
+: >"$S/rules.tmp"
+printf 'iptables %s\n' "$*" >>"$S/invocations.log"
+
+op=""; chain=""; rest=()
+while (($#)); do
+    case $1 in
+        -w|--wait) shift ;;
+        -t) shift $(( $# < 2 ? $# : 2 )) ;;
+        -C|-I|-A|-D|-S) op=$1; chain=${2:-}; shift $(( $# < 2 ? $# : 2 ))
+            if [[ $op == -I || $op == -A ]] && [[ ${1:-} =~ ^[0-9]+$ ]]; then shift; fi ;;
+        -p|-s|-d|-m|--comment|-j|-i|-o|--dport|--sport) rest+=("$1" "${2:-}"); shift $(( $# < 2 ? $# : 2 )) ;;
+        *) rest+=("$1"); shift ;;
+    esac
+done
+key="$chain ${rest[*]+${rest[*]}}"
+
+case $op in
+-C) grep -qxF "$key" "$R" 2>/dev/null ;;
+-A|-I)
+    grep -qxF "$key" "$R" 2>/dev/null || printf '%s\n' "$key" >>"$R"
+    ;;
+-D)
+    if [[ -f $R ]]; then
+        grep -vxF "$key" "$R" >"$S/rules.tmp" 2>/dev/null || true
+        mv -f "$S/rules.tmp" "$R"
+    fi
+    ;;
+-S)
+    [[ -f $R ]] && sed 's/^/-A /' "$R"
+    ;;
+*) exit 0 ;;
+esac

@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# GRE Tunnel Manager - نقطه ورود اصلی (نصب می‌شود در /usr/local/bin/gre-manager)
+
+GM_SELF=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
+GM_HOME=$(cd "$(dirname "$GM_SELF")" && pwd)
+GM_SCRIPT_NAME="gre-manager"
+
+# حالت سخت‌گیرانه: -u و pipefail. -e در منوی تعاملی عمداً فعال نیست تا یک خطای
+# قابل‌بازیابی برنامه را نبندد؛ همه خطاها به‌صورت صریح بررسی می‌شوند.
+set -uo pipefail
+
+if [[ -f "$GM_HOME/VERSION" ]]; then
+    GM_VERSION=$(head -1 "$GM_HOME/VERSION" 2>/dev/null || echo "0.0.0")
+else
+    GM_VERSION="dev"
+fi
+export GM_VERSION
+
+# shellcheck source=/dev/null
+for f in \
+    core/common.sh core/logger.sh core/config.sh core/validation.sh \
+    core/database.sh core/network.sh core/firewall.sh core/backup.sh \
+    modules/gre/subnet.sh modules/gre/interface.sh modules/gre/systemd.sh \
+    modules/gre/create.sh modules/gre/manage.sh modules/gre/remote.sh \
+    modules/gre/diagnostics.sh \
+    modules/xui/api.sh modules/xui/panel.sh modules/xui/tunnel.sh \
+    modules/xui/vless.sh modules/xui/outbound.sh modules/xui/routing.sh \
+    modules/xui/mapping.sh modules/xui/diagnostics.sh \
+    modules/settings.sh modules/menu.sh
+do
+    if [[ -r "$GM_HOME/$f" ]]; then
+        # shellcheck disable=SC1090
+        source "$GM_HOME/$f"
+    else
+        printf '[ERROR] فایل ماژول یافت نشد: %s/%s\n' "$GM_HOME" "$f" >&2
+        exit 1
+    fi
+done
+
+usage() {
+    cat <<EOF
+GRE Tunnel Manager v$GM_VERSION — مدیریت تونل GRE و X-UI
+
+استفاده: gre-manager <command> [options]
+
+  menu                     منوی تعاملی (پیش‌فرض)
+  status                   وضعیت کلی
+  list                     لیست تونل‌ها
+  add                      ایجاد تونل GRE
+  edit <tunnel>            ویرایش تونل
+  delete <tunnel>          حذف تونل
+  start|stop|restart <t>   مدیریت سرویس تونل
+  test [tunnel]            تست تونل (بدون آرگومان: همه)
+  remote <tunnel>          راهنمای سمت خارجی ([--print] برای متن اسکریپت)
+  panel <add|list|show|edit|delete|test> ...
+  tunnel <add|list|show|edit|delete> ...
+  vless <add|list|show|link|delete> ...
+  outbound <add|list|show|test|delete> ...
+  route <list|add|delete|destination|check> ...
+  map <add|list|show|test|all-test|delete> ...
+  diag <panel>             عیب‌یابی X-UI/Xray
+  backup                   ساخت پشتیبان
+  restore <id>             بازیابی پشتیبان
+  logs [n]                 نمایش لاگ
+  settings                 نمایش/تغییر تنظیمات
+  version                  نسخه
+  update                   به‌روزرسانی نصب
+  uninstall                حذف نصب
+
+گزینه‌های عمومی:
+  --debug                  لاگ سطح debug
+EOF
+}
+
+cmd_dispatch() {
+    local cmd=${1:-}
+    [[ -n $cmd ]] && shift
+
+    case $cmd in
+        ""|menu) need_root; menu_main ;;
+        help|-h|--help) usage ;;
+        version|-v|--version) printf 'GRE Tunnel Manager v%s\n' "$GM_VERSION" ;;
+        status) ensure_dirs; xui_status_all ;;
+        list|ls) gre_list ;;
+        add) gre_create "$@" ;;
+        edit) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_edit "$1" ;;
+        delete|del|rm) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_delete "$1" ;;
+        start) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_start "$1" ;;
+        stop) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_stop "$1" ;;
+        restart) [[ -n ${1-} ]] || die "نام تونل را وارد کنید."; gre_restart "$1" ;;
+        test)
+            if [[ -n ${1-} ]]; then gre_diag_tunnel "$1"; else gre_diag_all; fi ;;
+        remote)
+            local name=${1-}
+            [[ -n $name ]] || die "نام تونل را وارد کنید."
+            shift
+            case ${1-} in
+                --print) remote_generate_script "$name" ;;
+                *) remote_print "$name" ;;
+            esac ;;
+        panel|p)
+            local sub=${1-}; shift || true
+            case $sub in
+                add) panel_add "$@" ;;
+                list|ls) panel_show_list ;;
+                show) panel_show "${1-}" ;;
+                edit) panel_edit "${1-}" ;;
+                delete|del) panel_delete "${1-}" ;;
+                test) panel_test_cli "${1-}" ;;
+                *) die "زیردستور نامعتبر: panel $sub" ;;
+            esac ;;
+        tunnel|inbound|tin)
+            local sub=${1-}; shift || true
+            case $sub in
+                add) xui_tunnel_add "$@" ;;
+                list|ls) xui_tunnel_list ;;
+                show) xui_tunnel_show "${1-}" ;;
+                edit) xui_tunnel_edit "$@" ;;
+                delete|del) xui_tunnel_delete "${1-}" ;;
+                *) die "زیردستور نامعتبر: tunnel $sub" ;;
+            esac ;;
+        vless)
+            local sub=${1-}; shift || true
+            case $sub in
+                add) xui_vless_add "$@" ;;
+                list|ls) xui_vless_list ;;
+                show) xui_vless_show "${1-}" ;;
+                link) xui_vless_link "${1-}" ;;
+                delete|del) xui_vless_delete "${1-}" ;;
+                *) die "زیردستور نامعتبر: vless $sub" ;;
+            esac ;;
+        outbound|ob)
+            local sub=${1-}; shift || true
+            case $sub in
+                add) xui_outbound_add "$@" ;;
+                list|ls) xui_outbound_list ;;
+                show) xui_outbound_show "${1-}" ;;
+                test) xui_outbound_test "${1-}" ;;
+                delete|del) xui_outbound_delete "${1-}" ;;
+                *) die "زیردستور نامعتبر: outbound $sub" ;;
+            esac ;;
+        route|routing)
+            local sub=${1-}; shift || true
+            case $sub in
+                list|ls) xui_route_list "${1-}" ;;
+                add) xui_route_add "$@" ;;
+                delete|del) xui_route_delete "$@" ;;
+                destination|dest) xui_route_set_destination "$@" ;;
+                check) xui_route_check "${1-}" ;;
+                *) die "زیردستور نامعتبر: route $sub" ;;
+            esac ;;
+        map|mapping)
+            local sub=${1-}; shift || true
+            case $sub in
+                add) xui_mapping_add "$@" ;;
+                list|ls) xui_mapping_list ;;
+                show) xui_mapping_show "${1-}" ;;
+                test) xui_mapping_test "${1-}" ;;
+                all-test) xui_mapping_all_test ;;
+                delete|del) xui_mapping_delete "${1-}" ;;
+                *) die "زیردستور نامعتبر: map $sub" ;;
+            esac ;;
+        diag|xui-diag) xui_diag "${1-}" ;;
+        backup) backup_create "manual"; echo; backup_list ;;
+        restore) backup_restore "${1-}" ;;
+        logs) log_show "${1:-50}" ;;
+        settings) ensure_dirs; settings_show ;;
+        # --- دستورات داخلی برای systemd ---
+        internal-up)
+            need_root
+            local name=${1-}
+            [[ -n $name ]] || die "نام تونل لازم است."
+            gre_apply_local "$name" ;;
+        internal-down)
+            need_root
+            gre_down_local "${1-}" ;;
+        firewall)
+            need_root
+            local sub=${1-}; shift || true
+            case $sub in
+                apply) fw_ensure_gre "${1-}" "$(tunnel_field "${1-}" remote_public_ip)" "$(tunnel_field "${1-}" interface)" ;;
+                remove) fw_remove_gre "${1-}" ;;
+                status) fw_status "${1-}" ;;
+                *) die "استفاده: firewall <apply|remove|status> <tunnel>" ;;
+            esac ;;
+        update)
+            exec bash "$GM_HOME/update.sh" ;;
+        uninstall)
+            exec bash "$GM_HOME/uninstall.sh" ;;
+        *)
+            err "دستور ناشناخته: $cmd"
+            usage
+            exit 1 ;;
+    esac
+}
+
+# ریشه فقط برای دستورات تغییردهنده الزام می‌شود (در نسخه نصب‌شده)
+case ${1:-} in
+    help|-h|--help|version|-v|--version) cmd_dispatch "$@"; exit $? ;;
+esac
+
+if [[ ${EUID} -ne 0 ]] && ! truthy "${GM_ALLOW_NONROOT:-0}" && [[ ! -d $GM_ETC ]]; then
+    die "برای اجرا به دسترسی root نیاز است: sudo gre-manager ${*:-menu}"
+fi
+
+ensure_dirs || die "ساخت مسیرهای داده ناموفق بود: $GM_ETC"
+
+cmd_dispatch "$@"
+exit $?

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# mock ss — هیچ پورتی listen نمی‌کند
+set -u
+exit 0
