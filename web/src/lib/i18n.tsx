@@ -194,6 +194,7 @@ const fa = {
   login_local_only: "فقط روی 127.0.0.1",
   login_footer: "دسترسی از راه دور را با یک تونل SSH امن انجام دهید.",
   password_min: "رمز حداقل ۱۰ کاراکتر باشد",
+  tunnels_status_hint: "وضعیت لحظه‌ای هر تونل، مستقیم از systemd و اینترفیس",
 } as const;
 
 type Key = keyof typeof fa;
@@ -259,7 +260,7 @@ const en: Record<Key, string> = {
   protocol: "Protocol",
   security: "Security",
   service: "systemd unit",
-  iface_state: "Interface",
+  iface_state: "Interface state",
   up: "Up",
   down: "Down",
   missing: "Missing",
@@ -389,6 +390,7 @@ const en: Record<Key, string> = {
   login_local_only: "127.0.0.1 only",
   login_footer: "Reach it remotely over an SSH tunnel.",
   password_min: "Password must be at least 10 characters",
+  tunnels_status_hint: "Live state per tunnel, straight from systemd and the interface",
 };
 
 const dict: Record<Lang, Record<Key, string>> = { fa, en };

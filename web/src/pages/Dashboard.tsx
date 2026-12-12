@@ -218,7 +218,7 @@ export function DashboardPage({ jobs }: { jobs: JobController }) {
                   {data.counts.panels_by_role.iran}/{data.counts.panels_by_role.foreign}
                 </span>{" "}
                 {t("nav_panels")} ·{" "}
-                <span className="tabular-nums">{data.counts.inbounds}</span> {t("nav_inbounds")}
+                <span className="tabular-nums">{data.counts.inbounds}</span> {t("inbounds_count")}
                 {broken ? <span className="text-signal-warn"> · {broken} {t("tunnels_degraded")}</span> : null}
               </>
             ) : (
@@ -258,7 +258,7 @@ export function DashboardPage({ jobs }: { jobs: JobController }) {
 
       <Card
         title={t("nav_tunnels")}
-        subtitle={t("status_live")}
+        subtitle={t("tunnels_status_hint")}
         flush
         actions={
           <Link to="/tunnels" className="btn-quiet !text-xs">

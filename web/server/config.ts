@@ -39,7 +39,8 @@ export const paths = {
 
 export const config = {
   host: env("GM_WEB_HOST", "127.0.0.1"),
-  port: Number(env("GM_WEB_PORT", "8787")),
+  // PORT is what a hosting preview sets; GM_WEB_PORT stays the panel's own knob.
+  port: Number(env("PORT", env("GM_WEB_PORT", "8787"))),
   /** Public origin used for the cookie Secure flag decision, e.g. https://gm.example.com */
   publicUrl: env("GM_WEB_PUBLIC_URL", ""),
   trustProxy: env("GM_WEB_TRUST_PROXY", "false") === "true",
