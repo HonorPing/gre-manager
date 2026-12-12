@@ -119,8 +119,7 @@ function requestJson(
 
 export async function fetchPeerServers(peer: PeerLink): Promise<ServerRecord[]> {
   const res = await requestJson(`${normaliseUrl(peer.url)}/api/peer/servers`, { method: "GET", token: peer.token });
-  if (res.status === 401 || res.status === 403) throw new Error("peer rejected the token");
-  if (res.status !== 200) throw new Error(`peer answered HTTP ${res.status}`);
+  if (res.status < 200 || res.status >= 300) throw new Error(`peer answered HTTP ${res.status}`);
   const body = res.body as { data?: { servers?: ServerRecord[] } } | null;
   const list = body?.data?.servers;
   if (!Array.isArray(list)) throw new Error("peer sent no server list");

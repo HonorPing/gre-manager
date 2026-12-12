@@ -2,7 +2,7 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { makeSandbox, bootApp, signIn, waitJob, runAction, cli, setupToken, type Client, type Sandbox } from "./harness.ts";
+import { makeSandbox, bootApp, signIn, waitJob, runAction, cli, setupToken, webRoot, type Client, type Sandbox } from "./harness.ts";
 
 let sandbox: Sandbox;
 let client: Client;
@@ -495,5 +495,49 @@ describe("panel link", () => {
     assert.equal(res.statusCode, 409, `body=${res.body}`);
     const peers = (JSON.parse((await client.get("/api/link")).body) as { data: { peers: unknown[] } }).data.peers;
     assert.equal(peers.length, 0);
+  });
+});
+
+describe("version report", () => {
+  test("compares dotted versions numerically, not as strings", async () => {
+    const { compareVersions } = await import("../server/version.ts");
+    assert.equal(compareVersions("1.10.0", "1.9.9"), 1);
+    assert.equal(compareVersions("1.2.0", "1.2.0"), 0);
+    assert.equal(compareVersions("v1.2.0", "1.2.0"), 0);
+    assert.equal(compareVersions("1.2", "1.2.1"), -1);
+  });
+
+  test("reports every component with the version stamped on disk", async () => {
+    const res = await client.get("/api/version");
+    assert.equal(res.statusCode, 200, `body=${res.body}`);
+    const { data } = JSON.parse(res.body) as {
+      data: {
+        installed: string | null;
+        latest: string | null;
+        check: string;
+        status: string;
+        mismatch: boolean;
+        components: Array<{ key: string; version: string | null }>;
+      };
+    };
+    const keys = data.components.map((c) => c.key);
+    for (const key of ["cli", "web_backend", "web_frontend", "web_assets", "api_schema", "mini_app", "db_schema"]) {
+      assert.ok(keys.includes(key), `component ${key} is reported`);
+    }
+    assert.equal(typeof data.installed, "string", "the installed version is a real value, never null");
+    assert.ok(["ok", "failed"].includes(data.check));
+    // When GitHub cannot be reached the report says so and leaves latest empty.
+    if (data.check === "failed") {
+      assert.equal(data.latest, null, "a failed check never invents a latest version");
+      assert.equal(data.status, "check_failed");
+    }
+    assert.equal(data.mismatch, data.status === "mismatch");
+  });
+
+  test("the panel reports the version the build was stamped with, not a constant", async () => {
+    const status = JSON.parse((await client.get("/api/web/status")).body) as { data: { version: string } };
+    const stamp = fs.readFileSync(path.join(webRoot, "dist", "server", "VERSION"), "utf8").trim();
+    assert.equal(status.data.version, stamp);
+    assert.notEqual(status.data.version, "1.0.0", "the old hardcoded default must be gone");
   });
 });

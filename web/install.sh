@@ -180,7 +180,13 @@ build_app() {
     local npm_cmd
     npm_cmd=$(command -v npm)
     ( cd "$APP_DIR" && "$npm_cmd" ci --no-audit --no-fund ) || die "Installing dependencies (npm ci) failed."
-    ( cd "$APP_DIR" && "$npm_cmd" run build ) || die "Panel build failed."
+    # Stamped so the panel reports the version it was actually built from.
+    local build_version=""
+    for f in "${LIB_DIR:-/usr/local/lib/gre-manager}/VERSION" "$APP_DIR/../VERSION" "$APP_DIR/VERSION"; do
+        [[ -r $f ]] && build_version=$(head -1 "$f" | tr -d '[:space:]') && break
+    done
+    ( cd "$APP_DIR" && GM_VERSION="$build_version" "$npm_cmd" run build ) || die "Panel build failed."
+    [[ -f $APP_DIR/dist/client/VERSION ]] || die "Panel build produced no version stamp."
     # dev dependencies are only needed for the build
     ( cd "$APP_DIR" && "$npm_cmd" prune --omit=dev --no-audit --no-fund ) >/dev/null 2>&1 || \
         warn "Could not prune dev dependencies (harmless)."

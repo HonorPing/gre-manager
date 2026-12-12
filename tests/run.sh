@@ -305,6 +305,114 @@ assert_contains "اسکریپت از stdin اجرا شد" "$(tail -1 "$SSHLOG")"
 assert_contains "اسکریپت سمت خارجی در stdin ارسال شد" "$(cat "$MOCK_SSH_STATE/stdin.last" 2>/dev/null)" "IFACE="
 assert_fail "deploy روی سرور بدون SSH شکست می‌خورد" gm mtunnel deploy gre-a -y
 
+# ---------------------------------------------------------------- سیستم به‌روزرسانی
+section "سیستم به‌روزرسانی: بررسی نسخه و تأیید نصب"
+
+UPD="$TMP/upd"
+mkdir -p "$UPD/lib/core" "$UPD/bin" "$UPD/etc/tunnels" "$UPD/web/dist/server" "$UPD/web/dist/client/assets" \
+    "$UPD/src/core" "$UPD/src/web" "$UPD/log"
+printf '1.0.0\n' >"$UPD/lib/VERSION"
+printf '#!/usr/bin/env bash\nprintf "1.0.0\\n"\n' >"$UPD/bin/gre-manager"
+chmod +x "$UPD/bin/gre-manager"
+printf 'core-old\n' >"$UPD/lib/core/common.sh"
+printf '1.0.0\n' >"$UPD/web/dist/server/VERSION"
+printf '1.0.0\n' >"$UPD/web/dist/client/VERSION"
+printf '{"version":"1.0.0","id":"old0","built_at":"2024-01-01T00:00:00Z"}\n' >"$UPD/web/dist/client/build.json"
+printf '<script type="module" src="/assets/old.js"></script>\n' >"$UPD/web/dist/client/index.html"
+printf 'x\n' >"$UPD/web/dist/client/assets/old.js"
+printf 'info:\n  version: 1.0.0\n' >"$UPD/web/openapi.yaml"
+printf '{"version":1,"allocations":{}}\n' >"$UPD/etc/tunnels/gre-a.json"
+
+# بستهٔ جدید (9.9.9)
+printf '9.9.9\n' >"$UPD/src/VERSION"
+printf '#!/usr/bin/env bash\n# installer\n' >"$UPD/src/install.sh"
+printf 'core-new\n' >"$UPD/src/core/common.sh"
+mkdir -p "$UPD/src/web"
+printf 'info:\n  version: 9.9.9\n' >"$UPD/src/web/openapi.yaml"
+printf '9.9.9\n' >"$UPD/src/web/version-stamp"
+tar -czf "$UPD/pkg.tar.gz" -C "$UPD" src
+
+# نصب‌کنندهٔ تست: بسته را واقعاً روی درخت نصب کپی می‌کند
+cat >"$UPD/good-install.sh" <<'EOS'
+set -eu
+SRC=$1 WANT=$2
+cp "$SRC/VERSION" "$LIB_DIR/VERSION"
+mkdir -p "$LIB_DIR/core"
+cp "$SRC"/core/*.sh "$LIB_DIR/core/"
+cp "$SRC/install.sh" "$LIB_DIR/install.sh"
+mkdir -p "$WEB_DIR/dist/server" "$WEB_DIR/dist/client/assets"
+printf '%s\n' "$WANT" >"$WEB_DIR/dist/server/VERSION"
+printf '%s\n' "$WANT" >"$WEB_DIR/dist/client/VERSION"
+printf '{"version":"%s","id":"new1","built_at":"2026-01-01T00:00:00Z"}\n' "$WANT" >"$WEB_DIR/dist/client/build.json"
+printf '<script type="module" src="/assets/new.js"></script>\n' >"$WEB_DIR/dist/client/index.html"
+printf 'x\n' >"$WEB_DIR/dist/client/assets/new.js"
+printf 'info:\n  version: %s\n' "$WANT" >"$WEB_DIR/openapi.yaml"
+EOS
+
+# نصب‌کنندهٔ ناقص: فقط CLI را عوض می‌کند و پنل را جا می‌گذارد
+cat >"$UPD/half-install.sh" <<'EOS'
+set -eu
+SRC=$1 WANT=$2
+printf '%s\n' "$WANT" >"$LIB_DIR/VERSION"
+cp "$SRC"/core/*.sh "$LIB_DIR/core/"
+EOS
+
+run_update() {
+    local out rc
+    out=$(LIB_DIR="$UPD/lib" BIN_DIR="$UPD/bin" ETC_DIR="$UPD/etc" LOG_DIR="$UPD/log" WEB_DIR="$UPD/web" \
+        GM_ALLOW_NONROOT=1 GM_UPDATE_VERSION_URL="file://$UPD/latest" GM_UPDATE_TARBALL="file://$UPD/pkg.tar.gz" \
+        GM_UPDATE_INSTALL_CMD=${1:-} bash "$ROOT/update.sh" 2>&1)
+    rc=$?
+    LAST_OUT=$out
+    return $rc
+}
+
+printf '9.9.9\n' >"$UPD/latest"
+LIB_DIR="$UPD/lib" BIN_DIR="$UPD/bin" WEB_DIR="$UPD/web" GM_UPDATE_VERSION_URL="file://$UPD/latest" \
+    bash "$ROOT/update.sh" --check >/dev/null 2>&1
+assert_eq "بررسی نسخه: نسخهٔ جدید کد 10 می‌دهد" "10" "$?"
+
+printf '1.0.0\n' >"$UPD/latest"
+LIB_DIR="$UPD/lib" BIN_DIR="$UPD/bin" WEB_DIR="$UPD/web" GM_UPDATE_VERSION_URL="file://$UPD/latest" \
+    bash "$ROOT/update.sh" --check >/dev/null 2>&1
+assert_eq "بررسی نسخه: به‌روز بودن کد 0 می‌دهد" "0" "$?"
+
+LIB_DIR="$UPD/lib" BIN_DIR="$UPD/bin" WEB_DIR="$UPD/web" GM_UPDATE_VERSION_URL="file://$UPD/missing" \
+    bash "$ROOT/update.sh" --check >"$UPD/check-offline.txt" 2>&1
+assert_eq "بررسی نسخه بدون شبکه کد 2 می‌دهد" "2" "$?"
+assert_contains "بدون شبکه: وضعیت Check failed اعلام می‌شود" "$(cat "$UPD/check-offline.txt")" "Version check failed"
+if grep -q "Latest:" "$UPD/check-offline.txt"; then
+    flunk "بدون شبکه هیچ Latest جعلی نمایش داده نمی‌شود" "خط Latest: چاپ شد"
+else
+    pass "بدون شبکه هیچ Latest جعلی نمایش داده نمی‌شود"
+fi
+
+LIB_DIR="$UPD/lib" BIN_DIR="$UPD/bin" WEB_DIR="$UPD/web" GM_UPDATE_VERSION_URL="file://$UPD/missing" \
+    bash "$ROOT/update.sh" --check --json >"$UPD/check.json" 2>/dev/null
+assert_contains "خروجی JSON وضعیت failed دارد" "$(cat "$UPD/check.json")" '"check":"failed"'
+assert_contains "خروجی JSON نسخهٔ نصب‌شده را دارد" "$(cat "$UPD/check.json")" '"installed":"1.0.0"'
+
+# نصب نصفه‌کاره باید شکست بخورد، وضعیت failed ثبت شود و نسخهٔ قبلی برگردد
+run_update "$UPD/half-install.sh"
+rc=$?
+if (( rc != 0 )); then pass "نصب ناقص به‌عنوان شکست گزارش می‌شود"; else flunk "نصب ناقص به‌عنوان شکست گزارش می‌شود"; fi
+assert_contains "خطای تأیید نام جزء گم‌شده را می‌آورد" "$LAST_OUT" "web_frontend"
+assert_eq "به‌روزرسانی ناموفق در update.json ثبت شد" "failed" "$(sed -n 's/.*"result":"\([^"]*\)".*/\1/p' "$UPD/etc/web/update.json")"
+assert_eq "نسخهٔ پنل بعد از شکست دست‌نخورده ماند" "1.0.0" "$(head -1 "$UPD/web/dist/server/VERSION")"
+
+# نصب کامل باید تأیید و موفقیت واقعی گزارش شود
+printf '9.9.9\n' >"$UPD/latest"
+run_update "$UPD/good-install.sh"
+rc=$?
+if (( rc == 0 )); then pass "به‌روزرسانی کامل موفق گزارش می‌شود"; else flunk "به‌روزرسانی کامل موفق گزارش می‌شود" "$(printf '%s' "$LAST_OUT" | tail -3 | tr '\n' ' ')"; fi
+assert_eq "CLI روی نسخهٔ جدید است" "9.9.9" "$(head -1 "$UPD/lib/VERSION")"
+assert_eq "بک‌اند پنل روی نسخهٔ جدید است" "9.9.9" "$(head -1 "$UPD/web/dist/server/VERSION")"
+assert_eq "فرانت پنل روی نسخهٔ جدید است" "9.9.9" "$(head -1 "$UPD/web/dist/client/VERSION")"
+assert_eq "API schema روی نسخهٔ جدید است" "9.9.9" "$(sed -n 's/^[[:space:]]*version:[[:space:]]*//p' "$UPD/web/openapi.yaml" | head -1)"
+assert_eq "core هم‌نسخه شد" "core-new" "$(cat "$UPD/lib/core/common.sh")"
+assert_eq "موفقیت در update.json ثبت شد" "success" "$(sed -n 's/.*"result":"\([^"]*\)".*/\1/p' "$UPD/etc/web/update.json")"
+assert_file "داده‌های تونل‌ها دست‌نخورده ماند" "$UPD/etc/tunnels/gre-a.json"
+
 # ---------------------------------------------------------------- نتیجه
 section "نتیجه"
 printf 'PASS=%d FAIL=%d\n' "$PASS" "$FAIL"

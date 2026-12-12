@@ -16,6 +16,7 @@ import { registerActionRoutes } from "./routes/actions.ts";
 import { registerOpsRoutes } from "./routes/ops.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerLinkRoutes } from "./routes/link.ts";
+import { registerVersionRoutes } from "./routes/version.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -185,6 +186,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
   await registerOpsRoutes(app);
   await registerJobRoutes(app);
   await registerLinkRoutes(app);
+  await registerVersionRoutes(app);
 
   if (fs.existsSync(config.staticDir)) {
     await app.register(fastifyStatic, {

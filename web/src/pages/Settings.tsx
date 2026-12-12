@@ -34,11 +34,28 @@ interface SessionRow {
   client: string;
 }
 
+interface VersionReport {
+  installed: string | null;
+  latest: string | null;
+  check: "ok" | "failed";
+  check_error: string | null;
+  checked_at: number | null;
+  update_available: boolean;
+  status: "up_to_date" | "update_available" | "mismatch" | "check_failed" | "update_failed" | "unknown";
+  components: Array<{ key: string; version: string | null; detail?: string | null }>;
+  mismatch: boolean;
+  build: { id: string | null; commit: string | null; built_at: string | null };
+  last_update: { result: string; from: string | null; to: string | null; at: string | null; reason: string | null } | null;
+  release: { tag: string; url: string | null; notes: string | null } | null;
+}
+
 export function SettingsPage({ jobs }: { jobs: JobController }) {
   const { t } = useI18n();
   const settings = useAsync(() => api.get<{ values: Values }>("/api/settings"), []);
   const status = useAsync(() => api.get<WebStatus>("/api/web/status"), []);
   const sessions = useAsync(() => api.get<SessionRow[]>("/api/auth/sessions"), []);
+  const version = useAsync(() => api.get<VersionReport>("/api/version"), []);
+  const [checking, setChecking] = useState(false);
   const [form, setForm] = useState<Partial<Values>>({});
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -213,6 +230,118 @@ export function SettingsPage({ jobs }: { jobs: JobController }) {
           )}
         </Card>
       </div>
+
+      <Card
+        title={t("system_version")}
+        actions={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="btn-ghost !px-2 !py-1 !text-[11px]"
+              disabled={checking}
+              onClick={async () => {
+                setChecking(true);
+                try {
+                  await api.get<VersionReport>("/api/version?refresh=1");
+                } finally {
+                  version.reload();
+                  setChecking(false);
+                }
+              }}
+            >
+              {checking ? t("checking") : t("check_now")}
+            </button>
+            <button
+              type="button"
+              className="btn-primary !px-2 !py-1 !text-[11px]"
+              onClick={() => jobs.start("update", api.post("/api/web/update"), () => version.reload())}
+            >
+              {t("update_all")}
+            </button>
+          </div>
+        }
+      >
+        {version.loading ? (
+          <Spinner />
+        ) : version.error ? (
+          <ErrorBox message={version.error} onRetry={version.reload} />
+        ) : (
+          (() => {
+            const v = version.data!;
+            const labels: Record<VersionReport["status"], string> = {
+              up_to_date: t("up_to_date"),
+              update_available: t("update_available"),
+              mismatch: t("version_mismatch"),
+              check_failed: t("check_failed"),
+              update_failed: t("update_failed_last"),
+              unknown: t("unknown_version"),
+            };
+            const tone =
+              v.status === "up_to_date"
+                ? "bg-brand-500/15 text-brand-300"
+                : v.status === "update_available"
+                  ? "bg-signal-warn/15 text-signal-warn"
+                  : "bg-signal-danger/15 text-signal-danger";
+            return (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`pill ${tone}`}>{labels[v.status]}</span>
+                  {v.check === "failed" ? (
+                    <span className="text-[11.5px] text-signal-danger">{v.check_error ?? t("check_failed")}</span>
+                  ) : null}
+                </div>
+                <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+                  {[
+                    [t("installed_version"), v.installed ?? t("unknown_version")],
+                    [t("latest_version"), v.latest ?? "—"],
+                    [t("build_id"), v.build.id ?? "—"],
+                    [
+                      t("last_update"),
+                      v.last_update
+                        ? `${v.last_update.result === "success" ? t("up_to_date") : t("update_failed_last")} · ${v.last_update.at ?? ""}`
+                        : "—",
+                    ],
+                  ].map(([k, val]) => (
+                    <div key={k}>
+                      <dt className="text-[11px] text-slate-400">{k}</dt>
+                      <dd className="mono break-words text-slate-100">{val}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <table className="mt-4 w-full text-left text-[12px]">
+                  <thead className="text-[11px] text-slate-400">
+                    <tr>
+                      <th className="py-1 font-normal">{t("component")}</th>
+                      <th className="py-1 font-normal">{t("installed_version")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {v.components.map((c) => {
+                      const differs = c.version && v.installed && c.version.replace(/^v/, "") !== v.installed.replace(/^v/, "");
+                      return (
+                        <tr key={c.key} className="border-t border-white/5">
+                          <td className="py-1.5 text-slate-300" dir="ltr">
+                            {c.key}
+                          </td>
+                          <td className={`mono py-1.5 ${!c.version ? "text-signal-danger" : differs ? "text-signal-warn" : "text-slate-200"}`}>
+                            {c.version ?? t("unknown_version")}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {v.release?.notes ? (
+                  <details className="mt-3 text-xs text-slate-400">
+                    <summary className="cursor-pointer">{t("release_notes")}</summary>
+                    <p className="mt-2 whitespace-pre-wrap">{v.release.notes}</p>
+                  </details>
+                ) : null}
+              </>
+            );
+          })()
+        )}
+      </Card>
 
       <Card title={t("host_info")}>
         {status.loading ? (

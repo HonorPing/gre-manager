@@ -1,7 +1,7 @@
 {
   "name": "gre-manager-web",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Web panel for GRE Tunnel Manager - shares the CLI core and its JSON store",
   "type": "module",
   "engines": {
@@ -11,7 +11,7 @@
     "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite",
-    "build": "tsc -p tsconfig.server.json && vite build",
+    "build": "tsc -p tsconfig.server.json && vite build && node scripts/stamp-version.mjs",
     "start": "node dist/server/index.js",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "test": "tsx --test tests/*.test.ts",

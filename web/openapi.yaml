@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: GRE Tunnel Manager - Web Panel API
-  version: 1.0.0
+  version: 1.2.0
   description: |
     لایه HTTP روی هسته CLI موجود (gre-manager). هیچ داده‌ای در دیتابیس جداگانه
     ذخیره نمی‌شود: همه خواندن/نوشتن‌ها از فایل‌های JSON خود CLI در `$GM_ETC`

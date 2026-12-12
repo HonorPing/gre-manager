@@ -111,10 +111,14 @@ menu_update() {
     title "Update"
     local cur new
     cur=$("$GM_HOME/gre-manager" version 2>/dev/null || echo "unknown")
-    kv "Current version" "$cur"
-    kv "Source" "$GM_HOME"
+    kv "Installed" "$cur"
+    if [[ -r "$GM_HOME/update.sh" ]]; then
+        bash "$GM_HOME/update.sh" --check || true
+    else
+        kv "Source" "$GM_HOME"
+    fi
     hr
-    if ! ask_yes_no "Pull the latest version and reinstall (data is kept)?" y; then
+    if ! ask_yes_no "Update everything now (data is kept)?" y; then
         info "Cancelled."
         return 0
     fi
@@ -122,10 +126,13 @@ menu_update() {
         err "update.sh not found in $GM_HOME"
         return 1
     fi
-    bash "$GM_HOME/update.sh"
+    if ! bash "$GM_HOME/update.sh"; then
+        err "Update failed; the previous version is still installed. See the log above."
+        return 1
+    fi
     new=$("$GM_HOME/gre-manager" version 2>/dev/null || echo "unknown")
     hr
-    ok "Update finished: $cur -> $new"
+    ok "Update verified: $cur -> $new"
     hint "Existing tunnels keep running; restart one with: gre-manager restart <name>"
 }
 

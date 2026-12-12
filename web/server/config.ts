@@ -51,7 +51,22 @@ export const config = {
   cliPath: env("GM_BIN", "/usr/local/bin/gre-manager"),
   cliTimeoutMs: Number(env("GM_WEB_CLI_TIMEOUT", "600")) * 1000,
   hostname: os.hostname(),
-  version: env("GM_WEB_VERSION", "1.0.0"),
+  /** The version this build was stamped with - never a constant in the source. */
+  version: env(
+    "GM_WEB_VERSION",
+    (() => {
+      const here = path.dirname(new URL(import.meta.url).pathname);
+      for (const file of [path.join(here, "../VERSION"), path.join(here, "VERSION"), path.join(here, "../../VERSION")]) {
+        try {
+          const v = fs.readFileSync(file, "utf8").split("\n")[0]?.trim();
+          if (v) return v;
+        } catch {
+          /* next candidate */
+        }
+      }
+      return "0.0.0-unknown";
+    })(),
+  ),
   /** Directory the built SPA is served from */
   staticDir: env("GM_WEB_STATIC", path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client")),
 };

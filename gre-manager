@@ -203,7 +203,7 @@ cmd_dispatch() {
                 *) die "Usage: firewall <apply|remove|status> <tunnel>" ;;
             esac ;;
         update)
-            exec bash "$GM_HOME/update.sh" ;;
+            exec bash "$GM_HOME/update.sh" "$@" ;;
         uninstall)
             exec bash "$GM_HOME/uninstall.sh" ;;
         *)
