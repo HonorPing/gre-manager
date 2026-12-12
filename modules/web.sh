@@ -169,7 +169,27 @@ web_install_cli() {
 
 web_nginx() {
     need_root
-    bash "$(web_installer)" nginx "$@"
+    local target=${1:-}
+    if [[ -z $target ]]; then
+        local detected
+        detected=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')
+        ask "Domain or server IP for HTTPS" "${detected:-}"
+        target=$REPLY
+    fi
+    [[ -n $target ]] || { warn "A domain or IP is required."; return 1; }
+    if [[ $target =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+        hint "IP address: a self-signed certificate is created (browsers warn once)."
+        bash "$(web_installer)" nginx --domain "$target"
+        return $?
+    fi
+    local email
+    ask "Email for Let's Encrypt (optional)" ""
+    email=$REPLY
+    if [[ -n $email ]]; then
+        bash "$(web_installer)" nginx --domain "$target" --email "$email"
+    else
+        bash "$(web_installer)" nginx --domain "$target"
+    fi
 }
 
 web_start() {

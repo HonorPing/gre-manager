@@ -9,7 +9,11 @@ ETC_DIR=${ETC_DIR:-/etc/gre-manager}
 LOG_DIR=${LOG_DIR:-/var/log/gre-manager}
 ASSUME_YES=0
 SKIP_DEPS=0
-WITH_WEB=0
+WITH_WEB=1
+HTTPS_AUTO=1
+WEB_DOMAIN=""
+WEB_EMAIL=""
+WEB_LISTEN=""
 
 say()  { printf '%s\n' "$*"; }
 ok()   { printf '\033[1;32m[ OK ]\033[0m %s\n' "$*"; }
@@ -23,12 +27,24 @@ for arg in "$@"; do
         -y|--yes) ASSUME_YES=1 ;;
         --no-deps) SKIP_DEPS=1 ;;
         --with-web) WITH_WEB=1 ;;
+        --no-web) WITH_WEB=0 ;;
+        --no-nginx) HTTPS_AUTO=0 ;;
+        --web-domain) WEB_DOMAIN=${2-}; shift ;;
+        --web-email) WEB_EMAIL=${2-}; shift ;;
+        --web-listen) WEB_LISTEN=${2-}; shift ;;
         -h|--help)
             cat <<'EOF'
 Install GRE Tunnel Manager
-  -y, --yes     no questions
-  --no-deps     do not install prerequisites
-  --with-web    also install and start the web panel (needs Node.js 20+)
+  -y, --yes            no questions
+  --no-deps            do not install prerequisites
+  --no-web             do not install the web panel (installed by default)
+  --with-web           install the web panel (default)
+  --no-nginx           do not configure Nginx/HTTPS automatically
+  --web-domain <d|ip>  public domain or server IP for Nginx + HTTPS
+  --web-email <mail>   email for Let's Encrypt (domains only)
+  --web-listen <h:p>   panel listen address (default 127.0.0.1:8787)
+
+The web panel installs Node.js 20 automatically when an older version is found.
 EOF
             exit 0 ;;
     esac
@@ -119,6 +135,14 @@ init_config() {
     fi
 }
 
+# Public IPv4 of this server, used for the HTTPS certificate when none is given
+public_ip_detect() {
+    local ip=""
+    ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')
+    [[ -n $ip ]] || ip=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)
+    printf '%s' "$ip"
+}
+
 verify_install() {
     "$BIN_DIR/gre-manager" version >/dev/null || die "Running gre-manager failed."
     "$BIN_DIR/gre-manager" settings >/dev/null || die "Reading settings failed."
@@ -138,8 +162,31 @@ main() {
     if (( WITH_WEB )); then
         step "Installing the web panel"
         if [[ -f $LIB_DIR/web/install.sh ]]; then
-            APP_DIR=${WEB_APP_DIR:-/opt/gre-manager/web} bash "$LIB_DIR/web/install.sh" install || \
+            local web_opts=(install)
+            [[ -n $WEB_LISTEN ]] && web_opts+=(--host "${WEB_LISTEN%%:*}" --port "${WEB_LISTEN##*:}")
+            if APP_DIR=${WEB_APP_DIR:-/opt/gre-manager/web} GM_ALLOW_NONROOT=${GM_ALLOW_NONROOT:-0} \
+                bash "$LIB_DIR/web/install.sh" "${web_opts[@]}"; then
+                if (( HTTPS_AUTO )); then
+                    local target=$WEB_DOMAIN
+                    if [[ -z $target ]]; then
+                        target=$(public_ip_detect)
+                    fi
+                    if [[ -n $target ]]; then
+                        step "Enabling HTTPS for $target"
+                        local nginx_opts=(nginx --domain "$target")
+                        [[ -n $WEB_EMAIL ]] && nginx_opts+=(--email "$WEB_EMAIL")
+                        if ! APP_DIR=${WEB_APP_DIR:-/opt/gre-manager/web} GM_ALLOW_NONROOT=${GM_ALLOW_NONROOT:-0} \
+                            bash "$LIB_DIR/web/install.sh" "${nginx_opts[@]}"; then
+                            warn "HTTPS setup failed; the panel still answers on its local port."
+                        fi
+                    else
+                        warn "Could not detect this server's public IP; HTTPS skipped."
+                        hint "Run it later: sudo gre-manager web nginx --domain <ip-or-domain>"
+                    fi
+                fi
+            else
                 warn "Web panel install failed; the CLI is healthy. Retry later: sudo gre-manager web install"
+            fi
         else
             warn "Web panel source is not in the package; skipping the web install."
         fi

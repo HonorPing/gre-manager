@@ -13,6 +13,8 @@ UNIT_NAME=${UNIT_NAME:-gre-manager-web}
 SYSTEMD_DIR=${GM_SYSTEMD_DIR:-/etc/systemd/system}
 NODE_BIN=${NODE_BIN:-$(command -v node || true)}
 BIN_DIR=${BIN_DIR:-/usr/local/bin}
+NGINX_DIR=${GM_NGINX_DIR:-/etc/nginx}
+SSL_DIR=${GM_SSL_DIR:-/etc/ssl/gre-manager}
 # Panel data lives in the web folder of the CLI data dir (no parallel store)
 GM_ETC_DIR=${GM_ETC_DIR:-$(dirname "$WEB_ETC_DIR")}
 
@@ -36,18 +38,72 @@ systemd_ready() {
 svc() { systemctl "$@" "$UNIT_NAME"; }
 
 require_node() {
-    if [[ -z ${NODE_BIN:-} || ! -x ${NODE_BIN:-/nonexistent} ]] || ! command -v npm >/dev/null 2>&1; then
-        if (( NO_DEPS == 0 )) && command -v apt-get >/dev/null 2>&1; then
-            warn "Node.js/npm not found; trying to install from the system repository."
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs npm >/dev/null 2>&1 || true
-            NODE_BIN=$(command -v node || true)
+    NODE_BIN=${NODE_BIN:-$(command -v node || true)}
+    if [[ -n ${NODE_BIN:-} && -x ${NODE_BIN:-/nonexistent} ]]; then
+        local major
+        major=$("$NODE_BIN" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
+        (( major >= 20 )) && return 0
+        warn "Node.js $("$NODE_BIN" -v) is too old; installing Node.js 20."
+    else
+        warn "Node.js is not installed; installing Node.js 20."
+    fi
+    install_nodejs || true
+    NODE_BIN=$(command -v node || true)
+    [[ -n ${NODE_BIN:-} ]] || die "Node.js installation failed. Install version 20 or newer manually (https://nodejs.org)."
+    local major2
+    major2=$("$NODE_BIN" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
+    (( major2 >= 20 )) || die "Node.js $("$NODE_BIN" -v) is still older than 20 after the install attempt."
+    command -v npm >/dev/null 2>&1 || die "npm not found after installing Node.js."
+    ok "Node.js $("$NODE_BIN" -v) is ready."
+}
+
+# Install Node.js 20+ without asking: NodeSource repo on apt/dnf systems,
+# official tarball from nodejs.org as a fallback.
+install_nodejs() {
+    (( NO_DEPS )) && { warn "--no-deps given; not installing Node.js."; return 1; }
+    if command -v apt-get >/dev/null 2>&1; then
+        step "Installing Node.js 20 from NodeSource"
+        export DEBIAN_FRONTEND=noninteractive
+        if curl -fsSL https://deb.nodesource.com/setup_20.x -o /tmp/nodesource_setup.sh 2>/dev/null; then
+            bash /tmp/nodesource_setup.sh >/dev/null 2>&1 || warn "NodeSource setup script reported a problem."
+            rm -f /tmp/nodesource_setup.sh
+            apt-get install -y -qq nodejs >/dev/null 2>&1 && return 0
+            warn "apt install of Node.js 20 failed; trying the official tarball."
+        fi
+    elif command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
+        step "Installing Node.js 20 from NodeSource (RPM)"
+        local pm; pm=$(command -v dnf || command -v yum)
+        if curl -fsSL https://rpm.nodesource.com/setup_20.x -o /tmp/nodesource_setup.sh 2>/dev/null; then
+            bash /tmp/nodesource_setup.sh >/dev/null 2>&1 || warn "NodeSource setup script reported a problem."
+            rm -f /tmp/nodesource_setup.sh
+            "$pm" install -y nodejs >/dev/null 2>&1 && return 0
+            warn "Package install of Node.js 20 failed; trying the official tarball."
         fi
     fi
-    [[ -n $NODE_BIN && -x $NODE_BIN ]] || die "Node.js is not installed. Version 20 or newer is required (https://nodejs.org)."
-    local major
-    major=$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')
-    (( major >= 20 )) || die "Node.js $("$NODE_BIN" -v) found; version 20 or newer is required (NodeSource or nodejs.org)."
-    command -v npm >/dev/null 2>&1 || die "npm not found."
+
+    step "Installing Node.js 20 from nodejs.org"
+    local arch tarball dir
+    case $(uname -m) in
+        x86_64|amd64) arch=x64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        armv7l) arch=armv7l ;;
+        *) warn "Unsupported architecture: $(uname -m)"; return 1 ;;
+    esac
+    tarball=$(curl -fsSL https://nodejs.org/dist/latest-v20.x/ 2>/dev/null | \
+        grep -oE "node-v20\.[0-9]+\.[0-9]+-linux-${arch}\.tar\.xz" | head -1)
+    [[ -n $tarball ]] || { warn "Could not find a Node.js 20 tarball for $arch."; return 1; }
+    curl -fsSL "https://nodejs.org/dist/latest-v20.x/$tarball" -o "/tmp/$tarball" || return 1
+    dir=${tarball%.tar.xz}
+    tar -xJf "/tmp/$tarball" -C /tmp 2>/dev/null || { warn "Extracting $tarball failed (xz missing?)."; return 1; }
+    mkdir -p /usr/local/lib/nodejs
+    rm -rf "/usr/local/lib/nodejs/$dir"
+    mv "/tmp/$dir" /usr/local/lib/nodejs/
+    ln -sfn "/usr/local/lib/nodejs/$dir/bin/node" /usr/local/bin/node
+    ln -sfn "/usr/local/lib/nodejs/$dir/bin/npm" /usr/local/bin/npm
+    ln -sfn "/usr/local/lib/nodejs/$dir/bin/npx" /usr/local/bin/npx
+    rm -f "/tmp/$tarball"
+    hash -r 2>/dev/null || true
+    command -v node >/dev/null 2>&1
 }
 
 # ---------- Arguments ----------
@@ -292,31 +348,155 @@ do_passwd() {
 
 do_nginx() {
     need_root
-    [[ -n $DOMAIN ]] || die "A domain is required: --domain gm.example.com"
+    [[ -n $DOMAIN ]] || die "A domain or server IP is required: --domain <domain|ip>"
     [[ -f $APP_DIR/nginx/gre-manager-web.conf ]] || die "Nginx template not found."
-    command -v nginx >/dev/null 2>&1 || die "Nginx is not installed: apt-get install -y nginx"
-    local conf=/etc/nginx/sites-available/$UNIT_NAME.conf
-    local enabled=/etc/nginx/sites-enabled/$UNIT_NAME.conf
+
+    if ! command -v nginx >/dev/null 2>&1; then
+        step "Installing Nginx"
+        if command -v apt-get >/dev/null 2>&1; then
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx >/dev/null 2>&1 || \
+                die "Installing Nginx failed: apt-get install -y nginx"
+        elif command -v dnf >/dev/null 2>&1; then
+            dnf install -y nginx >/dev/null 2>&1 || die "Installing Nginx failed."
+        else
+            die "Nginx is not installed and no supported package manager was found."
+        fi
+        ok "Nginx installed."
+    fi
+
+    local conf=$NGINX_DIR/sites-available/$UNIT_NAME.conf
+    local enabled=$NGINX_DIR/sites-enabled/$UNIT_NAME.conf
     local host port
     host=$(grep -E '^GM_WEB_HOST=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
     port=$(grep -E '^GM_WEB_PORT=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+    host=${host:-127.0.0.1}
+    port=${port:-8787}
+
+    mkdir -p "$NGINX_DIR/sites-available" "$NGINX_DIR/sites-enabled"
     sed -e "s/server_name [^;]*;/server_name $DOMAIN;/g" \
-        -e "s#proxy_pass http://127.0.0.1:8787;#proxy_pass http://${host:-127.0.0.1}:${port:-8787};#g" \
+        -e "s#proxy_pass http://127.0.0.1:8787;#proxy_pass http://${host}:${port};#g" \
         "$APP_DIR/nginx/gre-manager-web.conf" >"$conf"
+
+    local scheme="http"
+    if [[ $DOMAIN =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+        # Let's Encrypt cannot issue certificates for bare IPs: sign locally.
+        scheme="https"
+        local certdir=$SSL_DIR
+        mkdir -p "$certdir"
+        chmod 700 "$certdir"
+        step "Creating a self-signed certificate for IP $DOMAIN"
+        if [[ ! -f $certdir/cert.pem || ! -f $certdir/key.pem ]]; then
+            local ipa
+            ipa=$(printf '%s' "$DOMAIN" | tr '.' '-')
+            openssl req -x509 -newkey rsa:2048 -sha256 -days 825 -nodes \
+                -keyout "$certdir/key.pem" -out "$certdir/cert.pem" \
+                -subj "/CN=$DOMAIN" \
+                -addext "subjectAltName=IP:$DOMAIN" \
+                -addext "basicConstraints=critical,CA:FALSE" \
+                -addext "keyUsage=digitalSignature,keyEncipherment" \
+                -addext "extendedKeyUsage=serverAuth" >/dev/null 2>&1 || \
+                die "openssl could not create the certificate. Install openssl: apt-get install -y openssl"
+            chmod 600 "$certdir/key.pem"
+            chmod 644 "$certdir/cert.pem"
+            ok "Certificate created: $certdir/cert.pem (valid 825 days)"
+        else
+            ok "Existing certificate reused: $certdir/cert.pem"
+        fi
+        # Replace the template's server block with an HTTPS one bound to the IP
+        cat >"$conf" <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $DOMAIN;
+    return 301 https://\$host\$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name $DOMAIN;
+
+    ssl_certificate     $certdir/cert.pem;
+    ssl_certificate_key $certdir/key.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_prefer_server_ciphers on;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    client_max_body_size 4m;
+
+    location / {
+        proxy_pass http://$host:$port;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 300s;
+        proxy_buffering off;
+    }
+}
+EOF
+    fi
+
     ln -sfn "$conf" "$enabled"
     nginx -t || die "Invalid Nginx configuration: $conf"
     systemctl reload nginx 2>/dev/null || nginx -s reload || warn "Nginx reload failed."
     ok "Nginx configured for $DOMAIN ($conf)"
 
+    if [[ $scheme == "https" ]]; then
+        warn "The certificate is self-signed, so browsers show a warning once: accept it and continue."
+        _save_public_url "https://$DOMAIN"
+        ok "Panel is now at https://$DOMAIN"
+        hint "For a warning-free certificate, point a domain at this IP and run: sudo gre-manager web nginx --domain gm.example.com --email you@example.com"
+        return 0
+    fi
+
     if command -v certbot >/dev/null 2>&1 && [[ -n $EMAIL ]]; then
         certbot --nginx -d "$DOMAIN" --email "$EMAIL" --agree-tos --redirect -n || \
             die "Getting the HTTPS certificate failed. Check certbot manually."
         ok "HTTPS enabled."
+        _save_public_url "https://$DOMAIN"
     else
-        warn "certbot or an email is missing; HTTPS was not enabled."
-        hint "apt-get install -y certbot python3-certbot-nginx && certbot --nginx -d $DOMAIN${EMAIL:+ --email $EMAIL} --agree-tos --redirect"
+        if [[ -z $EMAIL ]]; then
+            step "Installing certbot and getting the HTTPS certificate"
+            if command -v apt-get >/dev/null 2>&1; then
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot python3-certbot-nginx >/dev/null 2>&1 || true
+            fi
+        fi
+        if command -v certbot >/dev/null 2>&1; then
+            certbot --nginx -d "$DOMAIN" --register-unsafely-without-email --agree-tos --redirect -n || \
+                warn "Getting the certificate failed; the panel still works over http://$DOMAIN"
+            _save_public_url "https://$DOMAIN"
+        else
+            warn "certbot is not available; HTTPS was not enabled."
+            hint "apt-get install -y certbot python3-certbot-nginx && certbot --nginx -d $DOMAIN --agree-tos --redirect"
+        fi
     fi
-    hint "Set GM_WEB_PUBLIC_URL=https://$DOMAIN in service.env and restart the service."
+    hint "Public URL is recorded in $ENV_FILE; show the login with: sudo gre-manager web info"
+}
+
+# Store the public URL so cookies get the Secure flag
+_save_public_url() {
+    local url=$1
+    [[ -f $ENV_FILE ]] || return 0
+    if grep -qE '^GM_WEB_PUBLIC_URL=' "$ENV_FILE"; then
+        sed -i "s#^GM_WEB_PUBLIC_URL=.*#GM_WEB_PUBLIC_URL=$url#" "$ENV_FILE"
+    else
+        printf 'GM_WEB_PUBLIC_URL=%s\n' "$url" >>"$ENV_FILE"
+    fi
+    chmod 600 "$ENV_FILE"
+    if systemd_ready; then
+        systemctl restart "$UNIT_NAME" >/dev/null 2>&1 || warn "Restarting the service failed."
+    fi
 }
 
 do_uninstall() {
