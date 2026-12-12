@@ -142,13 +142,16 @@ export interface JobPayload {
 
 export async function waitJob(client: Client, jobId: string, timeoutMs = 60_000): Promise<JobPayload> {
   const deadline = Date.now() + timeoutMs;
+  let delay = 100;
   for (;;) {
     const res = await client.get(`/api/jobs/${jobId}`);
+    if (res.statusCode === 429) throw new Error(`job polling hit the panel rate limit: ${res.body}`);
     if (res.statusCode !== 200) throw new Error(`job lookup failed: ${res.body}`);
     const job = (JSON.parse(res.body) as { data: JobPayload }).data;
     if (job.status !== "queued" && job.status !== "running") return job;
     if (Date.now() > deadline) throw new Error(`job ${jobId} did not finish: ${JSON.stringify(job)}`);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, delay));
+    delay = Math.min(delay * 2, 500);
   }
 }
 
