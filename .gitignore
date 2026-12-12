@@ -6,3 +6,8 @@
 # Web panel: dependencies and build output are produced on the server
 web/node_modules/
 web/dist/
+
+# HonorPing mini app: dependencies, build output and the local JSON store
+mini-app/node_modules/
+mini-app/dist/
+mini-app/data/
