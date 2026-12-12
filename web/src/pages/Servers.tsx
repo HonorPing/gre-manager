@@ -1,9 +1,18 @@
 import { useMemo, useState } from "react";
-import { api } from "../lib/api";
+import { api, copyText } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useAsync, type JobController } from "../lib/hooks";
 import { Confirm, Empty, ErrorBox, Field, Modal, SkeletonBlock, Spinner, StatusDot } from "../components/ui";
 import { Icon } from "../components/icons";
+
+interface PeerRow {
+  url: string;
+  label?: string;
+  last_sync_at?: string;
+  last_error?: string;
+  servers_sent?: number;
+  servers_received?: number;
+}
 
 export interface ServerRow {
   id: string;
@@ -48,6 +57,70 @@ export function ServersPage({ jobs }: { jobs: JobController }) {
   const [removing, setRemoving] = useState<ServerRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkState, setLinkState] = useState<{ token: string; peers: PeerRow[] } | null>(null);
+  const [peerUrl, setPeerUrl] = useState("");
+  const [peerToken, setPeerToken] = useState("");
+  const [linkMsg, setLinkMsg] = useState<string | null>(null);
+  const [linkErr, setLinkErr] = useState<string | null>(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+
+  const openLink = async () => {
+    setLinkOpen(true);
+    setLinkMsg(null);
+    setLinkErr(null);
+    try {
+      const data = await api.get<{ token: string; peers: PeerRow[] }>("/api/link");
+      setLinkState(data);
+    } catch (e) {
+      setLinkErr((e as Error).message);
+    }
+  };
+
+  const connectPeer = async () => {
+    setLinkBusy(true);
+    setLinkErr(null);
+    setLinkMsg(null);
+    try {
+      const res = await api.post<{ peers: PeerRow[] }>("/api/link/peers", {
+        url: peerUrl.trim(),
+        token: peerToken.trim(),
+      });
+      setLinkState((s) => ({ token: s?.token ?? "", peers: res.peers }));
+      setPeerUrl("");
+      setPeerToken("");
+      setLinkMsg(t("link_done"));
+      reload();
+    } catch (e) {
+      setLinkErr((e as Error).message);
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const syncPeer = async (url: string) => {
+    setLinkBusy(true);
+    setLinkErr(null);
+    try {
+      const res = await api.post<{ peers: PeerRow[] }>("/api/link/sync", { url });
+      setLinkState((s) => ({ token: s?.token ?? "", peers: res.peers }));
+      setLinkMsg(t("link_done"));
+      reload();
+    } catch (e) {
+      setLinkErr((e as Error).message);
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const unlinkPeer = async (url: string) => {
+    try {
+      const res = await api.del<{ peers: PeerRow[] }>(`/api/link/peers?url=${encodeURIComponent(url)}`);
+      setLinkState((s) => ({ token: s?.token ?? "", peers: res.peers }));
+    } catch (e) {
+      setLinkErr((e as Error).message);
+    }
+  };
 
   const reload = () => list.reload();
 
@@ -155,6 +228,10 @@ export function ServersPage({ jobs }: { jobs: JobController }) {
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-icon" onClick={reload} aria-label={t("refresh")} title={t("refresh")}>
             <Icon name="refresh" size={16} />
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => void openLink()}>
+            <Icon name="link" size={16} />
+            {t("link_title")}
           </button>
           <button type="button" className="btn-primary" onClick={() => setAdding(true)}>
             <Icon name="plus" size={16} />
@@ -494,6 +571,111 @@ export function ServersPage({ jobs }: { jobs: JobController }) {
           </Field>
         </div>
         <p className="mt-3 text-[11px] text-slate-500">{t("server_delete_hint")}</p>
+      </Modal>
+
+      <Modal
+        open={linkOpen}
+        title={t("link_title")}
+        onClose={() => setLinkOpen(false)}
+        footer={
+          <button type="button" className="btn-ghost" onClick={() => setLinkOpen(false)}>
+            {t("close")}
+          </button>
+        }
+      >
+        <p className="text-sm text-slate-400">{t("link_hint")}</p>
+
+        <Field label={t("link_my_token")}>
+          <div className="flex gap-2">
+            <input className="field mono flex-1" dir="ltr" readOnly value={linkState?.token ?? ""} onFocus={(e) => e.currentTarget.select()} />
+            <button
+              type="button"
+              className="btn-icon"
+              aria-label={t("link_copy")}
+              title={t("link_copy")}
+              onClick={() => void copyText(linkState?.token ?? "")}
+            >
+              <Icon name="copy" size={16} />
+            </button>
+          </div>
+        </Field>
+        <p className="mt-1 text-[11px] text-slate-500">{t("link_self_hint")}</p>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Field label={t("link_peer_url")}>
+            <input
+              className="field mono"
+              dir="ltr"
+              placeholder="https://203.0.113.9"
+              value={peerUrl}
+              onChange={(e) => setPeerUrl(e.target.value)}
+            />
+          </Field>
+          <Field label={t("link_peer_token")}>
+            <input
+              className="field mono"
+              dir="ltr"
+              value={peerToken}
+              onChange={(e) => setPeerToken(e.target.value)}
+            />
+          </Field>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => void connectPeer()}
+            disabled={linkBusy || !peerUrl.trim() || peerToken.trim().length < 8}
+          >
+            {linkBusy ? <Spinner small /> : <Icon name="link" size={16} />}
+            {t("link_connect")}
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => void openLink()}>
+            {t("refresh")}
+          </button>
+        </div>
+
+        {linkMsg ? <p className="mt-3 text-sm text-signal-ok">{linkMsg}</p> : null}
+        {linkErr ? <ErrorBox message={linkErr} /> : null}
+
+        <h3 className="mt-5 text-sm font-semibold text-slate-200">{t("link_peers")}</h3>
+        {!linkState?.peers.length ? (
+          <p className="mt-2 text-sm text-slate-500">{t("link_empty")}</p>
+        ) : (
+          <ul className="mt-2 space-y-2">
+            {linkState.peers.map((p) => (
+              <li key={p.url} className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="mono min-w-0 truncate text-sm text-slate-200" dir="ltr">
+                    {p.label ? `${p.label} · ` : ""}
+                    {p.url}
+                  </span>
+                  <div className="flex gap-1">
+                    <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => void syncPeer(p.url)} disabled={linkBusy}>
+                      <Icon name="refresh" size={14} />
+                      {t("link_sync")}
+                    </button>
+                    <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => void unlinkPeer(p.url)}>
+                      <Icon name="trash" size={14} />
+                      {t("link_remove")}
+                    </button>
+                  </div>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {p.last_error ? (
+                    <span className="text-signal-danger">{p.last_error}</span>
+                  ) : (
+                    <>
+                      {t("link_last")}
+                      {p.last_sync_at ? ` · ${new Date(p.last_sync_at).toLocaleString()}` : ""}
+                      {typeof p.servers_received === "number" ? ` · ${p.servers_received} ↔ ${p.servers_sent ?? 0}` : ""}
+                    </>
+                  )}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
       </Modal>
 
       <Confirm

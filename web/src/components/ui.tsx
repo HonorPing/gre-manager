@@ -225,18 +225,26 @@ export function Modal({
   const { t } = useI18n();
   const boxRef = useRef<HTMLDivElement | null>(null);
   const restoreRef = useRef<Element | null>(null);
+  // Keep the latest onClose in a ref: parents pass a fresh closure on every
+  // render, and an effect depending on it would re-run on each keystroke and
+  // steal focus out of the field being typed in.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
-    restoreRef.current = document.activeElement;
     const box = boxRef.current;
-    const first = box?.querySelector<HTMLElement>(FOCUSABLE);
-    first?.focus();
+    if (!box) return;
+    restoreRef.current = document.activeElement;
+    const target =
+      box.querySelector<HTMLElement>("input:not([disabled]),textarea:not([disabled]),select:not([disabled])") ??
+      box.querySelector<HTMLElement>(FOCUSABLE);
+    target?.focus();
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        onClose();
+        closeRef.current();
         return;
       }
       if (e.key !== "Tab" || !box) return;
@@ -258,9 +266,11 @@ export function Modal({
     return () => {
       document.removeEventListener("keydown", onKey, true);
       document.body.style.overflow = previous;
-      (restoreRef.current as HTMLElement | null)?.focus?.();
+      const restore = restoreRef.current as HTMLElement | null;
+      restoreRef.current = null;
+      if (restore && document.contains(restore)) restore.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   return (

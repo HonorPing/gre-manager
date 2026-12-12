@@ -67,6 +67,8 @@ menu_main() {
   ${C_BOLD}${C_MAGENTA}MAINTENANCE${C_RESET}
    ${C_GREEN}24)${C_RESET} Web panel  ${C_DIM}(address, user, password)${C_RESET}
    ${C_GREEN}25)${C_RESET} Update  ${C_DIM}(pull latest version)${C_RESET}
+   ${C_YELLOW}26)${C_RESET} Patch web panel  ${C_DIM}(apply a fix, data kept)${C_RESET}
+   ${C_RED}27)${C_RESET} Remove everything  ${C_DIM}(full wipe and uninstall)${C_RESET}
    ${C_CYAN} 0)${C_RESET} Exit
 MENU
         local choice
@@ -97,6 +99,8 @@ MENU
             23) migrate_run --yes; pause ;;
             24) menu_web ;;
             25) menu_update; pause ;;
+            26) menu_patch ;;
+            27) menu_wipe ;;
             0|q|exit) exit 0 ;;
             *) warn "Invalid option."; sleep 1 ;;
         esac
@@ -123,6 +127,57 @@ menu_update() {
     hr
     ok "Update finished: $cur -> $new"
     hint "Existing tunnels keep running; restart one with: gre-manager restart <name>"
+}
+
+menu_patch() {
+    title "Patch web panel"
+    web_summary 2>/dev/null || warn "The web panel does not look installed yet."
+    hr
+    info "Re-applies the panel from $GM_HOME/web and rebuilds it."
+    info "Data, settings, admin password and links are kept."
+    if ! ask_yes_no "Patch the web panel now?" y; then
+        info "Cancelled."
+        return 0
+    fi
+    web_dispatch patch
+    pause
+}
+
+menu_wipe() {
+    title "Remove everything"
+    warn "This removes the CLI, all tunnels, the web panel, Nginx site, backups and data."
+    hr
+    kv "Installed at" "${GM_HOME:-/usr/local/lib/gre-manager}"
+    kv "Data and config" "${GM_ETC:-/etc/gre-manager}"
+    kv "Service" "gre-manager-web (if installed)"
+    hr
+    if ! ask_yes_no "Remove ALL installed files and data?" n; then
+        info "Cancelled."
+        return 0
+    fi
+    if ! ask_yes_no "Are you sure? This cannot be undone." n; then
+        info "Cancelled."
+        return 0
+    fi
+    local saved_backup=""
+    if [[ -d ${GM_BACKUP_DIR:-} ]]; then
+        saved_backup=$(mktemp -d /tmp/gre-manager-last-XXXXXX 2>/dev/null || true)
+        if [[ -n $saved_backup ]]; then
+            cp -a "$GM_BACKUP_DIR/." "$saved_backup/" 2>/dev/null || true
+            ok "A last copy of the backups is in $saved_backup"
+        fi
+    fi
+    info "Removing the web panel..."
+    web_dispatch uninstall --purge || warn "Web panel removal reported an error."
+    hr
+    info "Removing the CLI..."
+    if [[ -r $GM_HOME/uninstall.sh ]]; then
+        bash "$GM_HOME/uninstall.sh" --purge
+    else
+        err "uninstall.sh not found in $GM_HOME"
+        return 1
+    fi
+    exit 0
 }
 
 menu_web() {

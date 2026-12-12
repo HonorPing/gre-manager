@@ -15,6 +15,7 @@ import { registerInventoryRoutes } from "./routes/inventory.ts";
 import { registerActionRoutes } from "./routes/actions.ts";
 import { registerOpsRoutes } from "./routes/ops.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
+import { registerLinkRoutes } from "./routes/link.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -29,6 +30,7 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/session",
   "/api/auth/setup",
   "/api/health",
+  "/api/peer/servers",
   "/healthz",
 ]);
 
@@ -182,6 +184,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
   await registerActionRoutes(app);
   await registerOpsRoutes(app);
   await registerJobRoutes(app);
+  await registerLinkRoutes(app);
 
   if (fs.existsSync(config.staticDir)) {
     await app.register(fastifyStatic, {

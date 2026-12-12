@@ -346,6 +346,10 @@ do_passwd() {
     hint "Show it later: sudo gre-manager web info"
 }
 
+has_ipv6() {
+    [[ -r /proc/net/if_inet6 ]] && grep -qE '^[0-9a-f]{32}' /proc/net/if_inet6 2>/dev/null
+}
+
 do_nginx() {
     need_root
     [[ -n $DOMAIN ]] || die "A domain or server IP is required: --domain <domain|ip>"
@@ -378,6 +382,13 @@ do_nginx() {
         "$APP_DIR/nginx/gre-manager-web.conf" >"$conf"
 
     local scheme="http"
+    # "listen ... http2" is deprecated from nginx 1.25 and breaks older builds;
+    # a plain 443 ssl listener serves HTTP/2 fine behind the proxy.
+    local L80="    listen 80;" L443="    listen 443 ssl;"
+    if has_ipv6; then
+        L80+=$'\n    listen [::]:80;'
+        L443+=$'\n    listen [::]:443 ssl;'
+    fi
     if [[ $DOMAIN =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
         # Let's Encrypt cannot issue certificates for bare IPs: sign locally.
         scheme="https"
@@ -405,15 +416,13 @@ do_nginx() {
         # Replace the template's server block with an HTTPS one bound to the IP
         cat >"$conf" <<EOF
 server {
-    listen 80;
-    listen [::]:80;
+${L80}
     server_name $DOMAIN;
     return 301 https://\$host\$request_uri;
 }
 
 server {
-    listen 443 ssl http2;
-    listen [::]:443 ssl http2;
+${L443}
     server_name $DOMAIN;
 
     ssl_certificate     $certdir/cert.pem;
@@ -447,8 +456,14 @@ server {
 EOF
     fi
 
+    # Test the new file before it goes live, so a bad config never breaks the site.
+    local backup=""
+    if [[ -f $conf ]]; then backup=$conf.prev; cp -f "$conf" "$backup"; fi
     ln -sfn "$conf" "$enabled"
-    nginx -t || die "Invalid Nginx configuration: $conf"
+    if ! nginx -t; then
+        if [[ -n $backup ]]; then cp -f "$backup" "$conf"; else rm -f "$conf" "$enabled"; fi
+        die "Invalid Nginx configuration: $conf (previous config restored)"
+    fi
     systemctl reload nginx 2>/dev/null || nginx -s reload || warn "Nginx reload failed."
     ok "Nginx configured for $DOMAIN ($conf)"
 
@@ -493,9 +508,25 @@ _save_public_url() {
     else
         printf 'GM_WEB_PUBLIC_URL=%s\n' "$url" >>"$ENV_FILE"
     fi
+    # Behind Nginx the panel only sees 127.0.0.1 as the peer: trust the proxy so
+    # X-Forwarded-Proto/Host decide the real scheme and the cookie keeps working.
+    if grep -qE '^GM_WEB_TRUST_PROXY=' "$ENV_FILE"; then
+        sed -i "s#^GM_WEB_TRUST_PROXY=.*#GM_WEB_TRUST_PROXY=true#" "$ENV_FILE"
+    else
+        printf 'GM_WEB_TRUST_PROXY=true\n' >>"$ENV_FILE"
+    fi
     chmod 600 "$ENV_FILE"
     if systemd_ready; then
         systemctl restart "$UNIT_NAME" >/dev/null 2>&1 || warn "Restarting the service failed."
+    fi
+    if command -v curl >/dev/null 2>&1; then
+        sleep 1
+        if curl -fsSk -m 5 "$url/healthz" >/dev/null 2>&1; then
+            ok "HTTPS answers on $url"
+        else
+            warn "Could not reach $url/healthz yet."
+            hint "Check Nginx and the panel: sudo gre-manager web status; sudo nginx -t; sudo tail -50 /var/log/nginx/error.log"
+        fi
     fi
 }
 

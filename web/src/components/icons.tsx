@@ -35,6 +35,7 @@ export type IconName =
   | "terminal"
   | "server"
   | "upload"
+  | "link"
   | "topology";
 
 const PATHS: Record<IconName, string> = {
@@ -68,6 +69,7 @@ const PATHS: Record<IconName, string> = {
   terminal: "M4 5h16v14H4zM8 10l2 2-2 2m4 0h4",
   server: "M4 5h16v6H4zM4 13h16v6H4zM7 8h.01M7 16h.01",
   upload: "M12 16V4m0 0L8 8m4-4 4 4M4 20h16",
+  link: "M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1L11 5M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1L13 19",
   topology: "M5 12h4m6 0h4M9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0Z",
 };
 

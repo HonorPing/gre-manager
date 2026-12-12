@@ -413,3 +413,87 @@ describe("multi-server registry and multi-tunnel (real CLI)", () => {
     assert.ok(fs.existsSync(path.join(sandbox.etc, "servers", "fr-1.json")));
   });
 });
+describe("panel link", () => {
+  const peerHeaders = (token: string) => ({ "x-panel-token": token });
+
+  test("this panel exposes a link token to the logged-in admin", async () => {
+    const res = await client.get("/api/link");
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body) as { data: { token: string; peers: unknown[] } };
+    assert.ok(body.data.token.length >= 32, "token should be a long random string");
+    assert.deepEqual(body.data.peers, []);
+  });
+
+  test("peer API rejects a missing or wrong token", async () => {
+    const missing = await client.app.inject({ method: "GET", url: "/api/peer/servers" });
+    assert.equal(missing.statusCode, 403);
+    const wrong = await client.app.inject({
+      method: "GET",
+      url: "/api/peer/servers",
+      headers: { "x-panel-token": "not-the-token" },
+    });
+    assert.equal(wrong.statusCode, 403);
+    const push = await client.app.inject({
+      method: "POST",
+      url: "/api/peer/servers",
+      headers: { "x-panel-token": "not-the-token" },
+      payload: { servers: [] },
+    });
+    assert.equal(push.statusCode, 403);
+  });
+
+  test("a peer with the right token can read and push servers", async () => {
+    const token = (JSON.parse((await client.get("/api/link")).body) as { data: { token: string } }).data.token;
+
+    const read = await client.app.inject({
+      method: "GET",
+      url: "/api/peer/servers",
+      headers: peerHeaders(token),
+    });
+    assert.equal(read.statusCode, 200);
+    const listed = JSON.parse(read.body) as { data: { servers: Array<{ id?: string; ssh?: unknown }> } };
+    assert.ok(Array.isArray(listed.data.servers));
+    assert.ok(listed.data.servers.every((s) => s.ssh === undefined), "ssh credentials must never leave the panel");
+
+    const push = await client.app.inject({
+      method: "POST",
+      url: "/api/peer/servers",
+      headers: peerHeaders(token),
+      payload: {
+        servers: [
+          {
+            id: "peer-1",
+            name: "peer-1",
+            role: "foreign",
+            public_ip: "203.0.113.77",
+            os: "debian",
+            status: "unknown",
+            updated_at: new Date(Date.now() + 60_000).toISOString(),
+          },
+          { id: "../../etc/passwd", name: "evil", public_ip: "1.1.1.1" },
+        ],
+      },
+    });
+    assert.equal(push.statusCode, 200, `body=${push.body}`);
+    const merged = JSON.parse(push.body) as { data: { accepted: number; updated: number; skipped: number } };
+    assert.equal(merged.data.accepted, 1);
+    assert.equal(merged.data.skipped, 1, "an id with path separators must be rejected");
+
+    const file = path.join(sandbox.etc, "servers", "peer-1.json");
+    assert.ok(fs.existsSync(file), "pushed server is written to the CLI's own server directory");
+    const stored = JSON.parse(fs.readFileSync(file, "utf8")) as { role: string; public_ip: string };
+    assert.equal(stored.public_ip, "203.0.113.77");
+
+    const again = JSON.parse((await client.get("/api/servers")).body) as {
+      data: Array<{ id: string }>;
+    };
+    assert.ok(again.data.some((s) => s.id === "peer-1"), "the pushed server shows up in the panel's server list");
+  });
+
+  test("an unreachable peer is reported, not silently stored", async () => {
+    const res = await client.post("/api/link/peers", { url: "http://127.0.0.1:9", token: "0123456789abcdef" });
+    assert.equal(res.statusCode, 409, `body=${res.body}`);
+    const peers = (JSON.parse((await client.get("/api/link")).body) as { data: { peers: unknown[] } }).data.peers;
+    assert.equal(peers.length, 0);
+  });
+});

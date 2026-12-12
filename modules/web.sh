@@ -281,11 +281,13 @@ Usage: gre-manager web <subcommand> [options]
   logs [n]                        last service log lines (default 100)
   nginx --domain D [--email E]    configure Nginx + HTTPS (certbot)
   update                          update panel code and rebuild
+  patch                           re-apply the panel from the installed source (data kept)
   uninstall [--purge]             remove service and panel files (CLI data kept)
 
 Examples:
   sudo gre-manager web install            # random password is generated and shown
   sudo gre-manager web info               # address + user + password
+  sudo gre-manager web patch              # apply a fix to the panel without touching data
 EOF
 }
 
@@ -302,6 +304,13 @@ web_dispatch() {
             need_root
             # shellcheck disable=SC1090
             exec bash "$(web_installer)" "$sub" "$@" ;;
+        # Patch = refresh just the panel from the installed source (keeps data,
+        # settings and the admin password), rebuild it and restart the service.
+        patch|upgrade)
+            need_root
+            ok "Patching the web panel from $GM_HOME/web"
+            # shellcheck disable=SC1090
+            exec bash "$(web_installer)" install ;;
         *)
             err "Invalid subcommand: web $sub"
             web_usage
