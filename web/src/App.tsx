@@ -8,6 +8,8 @@ import { JobDrawer } from "./components/JobDrawer";
 import { LoginPage, SetupPage } from "./pages/Login";
 import { DashboardPage } from "./pages/Dashboard";
 import { TunnelsPage } from "./pages/Tunnels";
+import { ServersPage } from "./pages/Servers";
+import { TopologyPage } from "./pages/Topology";
 import { PanelsPage } from "./pages/Panels";
 import { InboundsPage } from "./pages/Inbounds";
 import { VlessPage } from "./pages/Vless";
@@ -87,6 +89,8 @@ function Shell() {
         <Route element={<Layout username={session.username} onLogout={logout} jobs={jobs} />}>
           <Route path="/" element={<DashboardPage jobs={jobs} />} />
           <Route path="/tunnels" element={<TunnelsPage jobs={jobs} />} />
+          <Route path="/servers" element={<ServersPage jobs={jobs} />} />
+          <Route path="/topology" element={<TopologyPage />} />
           <Route path="/panels" element={<PanelsPage jobs={jobs} />} />
           <Route path="/inbounds" element={<InboundsPage jobs={jobs} />} />
           <Route path="/vless" element={<VlessPage jobs={jobs} />} />

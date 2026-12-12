@@ -7,7 +7,13 @@ import { spawn } from "node:child_process";
 export interface TunnelRecord {
   name: string;
   role?: string;
+  schema_version?: number;
+  server_iran?: string;
+  server_foreign?: string;
+  managed_locally?: boolean;
   interface?: string;
+  interface_iran?: string;
+  interface_foreign?: string;
   local_public_ip?: string;
   remote_public_ip?: string;
   local_ip?: string;
@@ -165,9 +171,33 @@ export function ifaceState(iface: string | undefined): "up" | "down" | "missing"
 
 /* ---------- resources ---------- */
 
+export interface ServerRecord {
+  id?: string;
+  name: string;
+  role: "iran" | "foreign";
+  public_ip: string;
+  os?: string | null;
+  os_version?: string | null;
+  status?: string;
+  status_checked_at?: string | null;
+  ssh?: { enabled?: boolean; host?: string; port?: number; user?: string; key?: string };
+  notes?: string;
+  schema_version?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export const store = {
   listTunnels: () => listRecords<TunnelRecord>(paths.tunnels),
   getTunnel: (name: string) => readJson<TunnelRecord>(path.join(paths.tunnels, `${name}.json`)),
+  listServers: async () => {
+    const out = await listRecords<ServerRecord>(paths.servers);
+    return out.map((s) => ({ ...s, id: s.id ?? s.name }));
+  },
+  getServer: async (id: string) => {
+    const rec = await readJson<ServerRecord>(path.join(paths.servers, `${id}.json`));
+    return rec ? { ...rec, id: rec.id ?? rec.name } : null;
+  },
   listPanels: () => listRecords<PanelRecord>(paths.panels),
   getPanel: (name: string) => readJson<PanelRecord>(path.join(paths.panels, `${name}.json`)),
   listInbounds: () => listRecords<InboundRecord>(paths.inbounds),

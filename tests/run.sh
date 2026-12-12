@@ -259,6 +259,9 @@ assert_fail "start روی تونل غیرمحلی رد می‌شود" gm mtunnel
 assert_fail "delete سرور در حال استفاده رد می‌شود" gm server delete de-1
 assert_ok "server delete --force" gm server delete iran-2 --force
 assert_file "رکورد تونل با حذف سرور پاک نمی‌شود" "$GM_ETC/tunnels/gre-x.json"
+assert_ok "server add ne-1" gm server add --id ne-1 --role foreign --public-ip 192.0.2.90
+assert_ok "server delete -y بدون ارجاع" gm server delete ne-1 -y
+assert_no_file "سرور حذف شد" "$GM_ETC/servers/ne-1.json"
 
 section "فهرست، توپولوژی و وضعیت"
 LISTOUT=$(gm mtunnel list 2>&1)

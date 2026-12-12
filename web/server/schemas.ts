@@ -216,3 +216,49 @@ export const logsQuery = z.object({
   limit: z.coerce.number().int().min(1).max(2000).default(200),
   source: z.enum(["cli", "audit"]).default("cli"),
 });
+
+/* ---------- چندسروری ---------- */
+
+export const serverCreateSchema = z
+  .object({
+    id: name.max(20),
+    role: z.enum(["iran", "foreign"]),
+    public_ip: ipv4,
+    alias: z.string().max(60).optional(),
+    notes: z.string().max(300).optional(),
+    ssh_host: z.string().max(120).regex(/^[A-Za-z0-9._-]+$/).optional(),
+    ssh_port: z.coerce.number().int().min(1).max(65535).optional(),
+    ssh_user: z.string().max(32).regex(/^[A-Za-z0-9._-]+$/).optional(),
+    ssh_key: z.string().max(200).regex(/^\/[A-Za-z0-9._/-]+$/).optional(),
+  })
+  .strict();
+
+export const serverUpdateSchema = z
+  .object({
+    public_ip: ipv4.optional(),
+    alias: z.string().max(60).optional(),
+    notes: z.string().max(300).optional(),
+    ssh_enabled: z.boolean().optional(),
+    ssh_host: z.string().max(120).regex(/^[A-Za-z0-9._-]+$/).optional(),
+    ssh_port: z.coerce.number().int().min(1).max(65535).optional(),
+    ssh_user: z.string().max(32).regex(/^[A-Za-z0-9._-]+$/).optional(),
+    ssh_key: z.string().max(200).regex(/^\/[A-Za-z0-9._/-]+$/).optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, "هیچ تغییری ارسال نشده است.");
+
+export const mtunnelCreateSchema = z
+  .object({
+    name: name.max(20),
+    iran: name.max(20),
+    foreign: name.max(20),
+    interface: name.max(15).optional(),
+    foreign_interface: name.max(15).optional(),
+    subnet: cidr.optional(),
+    mtu: mtu.optional(),
+    ttl: ttl.optional(),
+    key: z.coerce.number().int().min(1).max(4294967295).optional(),
+    start: z.boolean().default(true),
+    firewall: z.boolean().default(true),
+  })
+  .strict();

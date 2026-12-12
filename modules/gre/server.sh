@@ -293,8 +293,15 @@ server_set_ssh_enabled() {
 
 server_delete() {
     local id=${1-}; shift || true
-    local force=0
-    [[ ${1:-} == --force || ${1:-} == -y ]] && force=1
+    local force=0 yes=0
+    while (( $# )); do
+        case $1 in
+            --force) force=1 ;;
+            -y|--yes) yes=1 ;;
+            *) die "گزینه ناشناخته در server delete: $1" ;;
+        esac
+        shift
+    done
     server_resolve "$id" >/dev/null
     need_root
     local refs; refs=$(server_referencing_tunnels "$id")
@@ -303,7 +310,12 @@ server_delete() {
         printf '  - %s\n' $refs
         die "ابتدا تونل‌ها را حذف کنید یا از --force استفاده کنید (رکورد تونل‌ها حذف نمی‌شود)."
     fi
-    [[ $force == 0 ]] && { ask_yes_no "حذف سرور $id؟" n || { info "لغو شد."; return 0; }; }
+    if (( yes == 0 && force == 0 )); then
+        if [[ ! -t 0 ]]; then
+            die "برای حذف غیرتعاملی از -y استفاده کنید."
+        fi
+        ask_yes_no "حذف سرور $id؟" n || { info "لغو شد."; return 0; }
+    fi
     gm_lock || die "قفل در دسترس نیست."
     server_delete_file "$id"
     gm_unlock

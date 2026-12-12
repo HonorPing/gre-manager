@@ -10,6 +10,9 @@ interface Overview {
   counts: {
     tunnels: number;
     tunnels_up: number;
+    servers: number;
+    servers_iran: number;
+    servers_foreign: number;
     panels: number;
     panels_by_role: { iran: number; foreign: number };
     inbounds: number;
@@ -254,6 +257,12 @@ export function DashboardPage({ jobs }: { jobs: JobController }) {
         />
         <Stat label={t("inbounds_count")} value={data.counts.inbounds} hint={`${data.counts.vless} VLESS`} icon="inbound" />
         <Stat label={t("mappings_count")} value={data.counts.mappings} icon="mapping" />
+        <Stat
+          label={t("servers_count")}
+          value={data.counts.servers}
+          hint={`${data.counts.servers_iran} ${t("server_role_iran")} · ${data.counts.servers_foreign} ${t("server_role_foreign")}`}
+          icon="server"
+        />
       </div>
 
       <Card

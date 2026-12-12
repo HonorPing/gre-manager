@@ -32,7 +32,10 @@ export type IconName =
   | "logout"
   | "globe"
   | "user"
-  | "terminal";
+  | "terminal"
+  | "server"
+  | "upload"
+  | "topology";
 
 const PATHS: Record<IconName, string> = {
   dashboard: "M4 13h6V4H4v9Zm0 7h6v-5H4v5ZM14 20h6v-9h-6v9Zm0-16v5h6V4h-6Z",
@@ -63,6 +66,9 @@ const PATHS: Record<IconName, string> = {
   globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 0c-3 3-3 15 0 18m0-18c3 3 3 15 0 18M3.5 9h17M3.5 15h17",
   user: "M8 8a4 4 0 1 0 8 0 4 4 0 0 0-8 0Zm-3 12c1.5-3.5 4-5 7-5s5.5 1.5 7 5",
   terminal: "M4 5h16v14H4zM8 10l2 2-2 2m4 0h4",
+  server: "M4 5h16v6H4zM4 13h16v6H4zM7 8h.01M7 16h.01",
+  upload: "M12 16V4m0 0L8 8m4-4 4 4M4 20h16",
+  topology: "M5 12h4m6 0h4M9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0Z",
 };
 
 export function Icon({

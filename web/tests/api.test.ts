@@ -265,3 +265,151 @@ describe("security limits", () => {
     assert.equal(/"password"\s*:/.test(res.body), false, "password must be redacted");
   });
 });
+
+describe("multi-server registry and multi-tunnel (real CLI)", () => {
+  test("server add runs the CLI and the file is what the API reads back", async () => {
+    const res = await client.post("/api/servers", {
+      id: "iran-1",
+      role: "iran",
+      public_ip: "198.51.100.1",
+    });
+    assert.equal(res.statusCode, 202, `body=${res.body}`);
+    const { data } = JSON.parse(res.body) as { data: { job: { id: string } } };
+    const done = await waitJob(client, data.job.id);
+    assert.equal(done.status, "succeeded", JSON.stringify(done));
+    const file = path.join(sandbox.etc, "servers", "iran-1.json");
+    assert.ok(fs.existsSync(file), "CLI must have written the server record");
+    const list = JSON.parse((await client.get("/api/servers")).body) as {
+      data: Array<{ id: string; role: string; public_ip: string }>;
+    };
+    const row = list.data.find((s) => s.id === "iran-1");
+    assert.ok(row, "registry must list the server");
+    assert.equal(row.role, "iran");
+    assert.equal(row.public_ip, "198.51.100.1");
+  });
+
+  test("duplicate server id is a 409 before any CLI run", async () => {
+    const res = await client.post("/api/servers", {
+      id: "iran-1",
+      role: "iran",
+      public_ip: "198.51.100.2",
+    });
+    assert.equal(res.statusCode, 409);
+  });
+
+  test("a foreign server with SSH is stored with ssh enabled", async () => {
+    const res = await client.post("/api/servers", {
+      id: "de-1",
+      role: "foreign",
+      public_ip: "198.51.100.9",
+      ssh_host: "198.51.100.9",
+      ssh_user: "root",
+    });
+    assert.equal(res.statusCode, 202, `body=${res.body}`);
+    const { data } = JSON.parse(res.body) as { data: { job: { id: string } } };
+    const done = await waitJob(client, data.job.id);
+    assert.equal(done.status, "succeeded", JSON.stringify(done));
+    const saved = JSON.parse(
+      fs.readFileSync(path.join(sandbox.etc, "servers", "de-1.json"), "utf8"),
+    ) as { ssh: { enabled: boolean; host: string } };
+    assert.equal(saved.ssh.enabled, true);
+    assert.equal(saved.ssh.host, "198.51.100.9");
+  });
+
+  test("mtunnel create writes a schema-2 record through the CLI", async () => {
+    const res = await client.post("/api/mtunnels", {
+      name: "gre-mt",
+      iran: "iran-1",
+      foreign: "de-1",
+      subnet: "10.10.20.0/30",
+    });
+    assert.equal(res.statusCode, 202, `body=${res.body}`);
+    const { data } = JSON.parse(res.body) as { data: { job: { id: string } } };
+    const done = await waitJob(client, data.job.id);
+    assert.equal(done.status, "succeeded", JSON.stringify(done));
+    const saved = JSON.parse(
+      fs.readFileSync(path.join(sandbox.etc, "tunnels", "gre-mt.json"), "utf8"),
+    ) as { schema_version: number; server_iran: string; server_foreign: string; subnet: string };
+    assert.equal(saved.schema_version, 2);
+    assert.equal(saved.server_iran, "iran-1");
+    assert.equal(saved.server_foreign, "de-1");
+    assert.equal(saved.subnet, "10.10.20.0/30");
+
+    const tunnels = JSON.parse((await client.get("/api/tunnels")).body) as {
+      data: Array<{ name: string; server_iran?: string; server_foreign?: string }>;
+    };
+    const row = tunnels.data.find((t) => t.name === "gre-mt");
+    assert.equal(row?.server_iran, "iran-1");
+    assert.equal(row?.server_foreign, "de-1");
+  });
+
+  test("role mismatch is refused before the CLI runs", async () => {
+    const res = await client.post("/api/mtunnels", {
+      name: "gre-bad",
+      iran: "de-1",
+      foreign: "iran-1",
+    });
+    assert.equal(res.statusCode, 409, `body=${res.body}`);
+  });
+
+  test("topology returns the servers and their edge", async () => {
+    const body = JSON.parse((await client.get("/api/topology")).body) as {
+      data: {
+        servers: Array<{ id: string; role: string }>;
+        tunnels: Array<{ tunnel: string; iran: string | null; foreign: string | null }>;
+        orphans: number;
+      };
+    };
+    assert.deepEqual(
+      body.data.servers.map((s) => s.id).sort(),
+      ["de-1", "iran-1"],
+    );
+    const edge = body.data.tunnels.find((t) => t.tunnel === "gre-mt");
+    assert.equal(edge?.iran, "iran-1");
+    assert.equal(edge?.foreign, "de-1");
+    assert.equal(body.data.orphans, 0);
+  });
+
+  test("restart and delete go through the multi-tunnel endpoints", async () => {
+    const restart = await client.post("/api/mtunnels/gre-mt/restart", {});
+    assert.equal(restart.statusCode, 202, `body=${restart.body}`);
+    const { data } = JSON.parse(restart.body) as { data: { job: { id: string } } };
+    const done = await waitJob(client, data.job.id);
+    assert.equal(done.status, "succeeded", JSON.stringify(done));
+
+    const del = await client.del("/api/mtunnels/gre-mt");
+    assert.equal(del.statusCode, 202, `body=${del.body}`);
+    const delData = JSON.parse(del.body) as { data: { job: { id: string } } };
+    const delDone = await waitJob(client, delData.data.job.id);
+    assert.equal(delDone.status, "succeeded", JSON.stringify(delDone));
+    assert.equal(fs.existsSync(path.join(sandbox.etc, "tunnels", "gre-mt.json")), false);
+  });
+
+  test("deploy refuses a tunnel whose foreign server has no SSH", async () => {
+    const add = await client.post("/api/servers", {
+      id: "fr-1",
+      role: "foreign",
+      public_ip: "198.51.100.77",
+    });
+    const { data } = JSON.parse(add.body) as { data: { job: { id: string } } };
+    await waitJob(client, data.job.id);
+    const create = await client.post("/api/mtunnels", {
+      name: "gre-nossh",
+      iran: "iran-1",
+      foreign: "fr-1",
+    });
+    const created = JSON.parse(create.body) as { data: { job: { id: string } } };
+    await waitJob(client, created.data.job.id);
+    const res = await client.post("/api/mtunnels/gre-nossh/deploy", {});
+    assert.equal(res.statusCode, 409, `body=${res.body}`);
+  });
+
+  test("server delete is refused while tunnels reference it", async () => {
+    const res = await client.del("/api/servers/fr-1");
+    assert.equal(res.statusCode, 202, `body=${res.body}`);
+    const { data } = JSON.parse(res.body) as { data: { job: { id: string } } };
+    const done = await waitJob(client, data.job.id);
+    assert.equal(done.status, "failed");
+    assert.ok(fs.existsSync(path.join(sandbox.etc, "servers", "fr-1.json")));
+  });
+});

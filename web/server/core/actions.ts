@@ -110,6 +110,43 @@ export interface MappingCreateInput {
   description?: string | undefined;
 }
 
+export interface ServerCreateInput {
+  id: string;
+  role: "iran" | "foreign";
+  publicIp: string;
+  alias?: string | undefined;
+  notes?: string | undefined;
+  sshHost?: string | undefined;
+  sshPort?: number | undefined;
+  sshUser?: string | undefined;
+  sshKey?: string | undefined;
+}
+
+export interface ServerUpdateInput {
+  publicIp?: string | undefined;
+  alias?: string | undefined;
+  notes?: string | undefined;
+  sshHost?: string | undefined;
+  sshPort?: number | undefined;
+  sshUser?: string | undefined;
+  sshKey?: string | undefined;
+  sshEnabled?: boolean | undefined;
+}
+
+export interface MultiTunnelCreateInput {
+  name: string;
+  iran: string;
+  foreign: string;
+  iface?: string | undefined;
+  foreignIface?: string | undefined;
+  subnet?: string | undefined;
+  mtu?: number | undefined;
+  ttl?: number | undefined;
+  key?: number | undefined;
+  noStart?: boolean;
+  noFirewall?: boolean;
+}
+
 function push(argv: string[], flag: string, value: string | number | boolean | undefined | null): string[] {
   if (value === undefined || value === null || value === "") return argv;
   argv.push(flag, String(value));
@@ -352,6 +389,72 @@ export const actions = {
   },
   backupRestore(file: string): CliAction {
     return { id: "backup.restore", args: ["restore", file], stdin: ["y"], summary: `بازگردانی ${file}` };
+  },
+
+  /* ---------------- سرورها و تونل چندسروری ---------------- */
+  serverAdd(i: ServerCreateInput): CliAction {
+    const args = ["server", "add", "--id", i.id, "--role", i.role, "--public-ip", i.publicIp];
+    push(args, "--alias", i.alias);
+    push(args, "--notes", i.notes);
+    if (i.sshHost) {
+      args.push("--ssh-host", i.sshHost);
+      push(args, "--ssh-port", i.sshPort ?? 22);
+      push(args, "--ssh-user", i.sshUser ?? "root");
+      push(args, "--ssh-key", i.sshKey);
+    }
+    return { id: "server.add", args, summary: `افزودن سرور ${i.id} (${i.role} ${i.publicIp})` };
+  },
+
+  serverUpdate(id: string, i: ServerUpdateInput): CliAction {
+    const args = ["server", "edit", id];
+    push(args, "--public-ip", i.publicIp);
+    push(args, "--alias", i.alias);
+    push(args, "--notes", i.notes);
+    push(args, "--ssh-host", i.sshHost);
+    push(args, "--ssh-port", i.sshPort);
+    push(args, "--ssh-user", i.sshUser);
+    push(args, "--ssh-key", i.sshKey);
+    if (i.sshEnabled === false) args.push("--no-ssh");
+    if (i.sshEnabled === true && !i.sshHost) args.push("--ssh");
+    return { id: "server.update", args, summary: `ویرایش سرور ${id}` };
+  },
+
+  serverDelete(id: string): CliAction {
+    return { id: "server.delete", args: ["server", "delete", id, "-y"], summary: `حذف سرور ${id}` };
+  },
+
+  serverProbe(id: string): CliAction {
+    return { id: "server.probe", args: ["server", "probe", id], summary: `بررسی سرور ${id}` };
+  },
+
+  createMultiTunnel(i: MultiTunnelCreateInput): CliAction {
+    const args = ["mtunnel", "create", "--name", i.name, "--iran", i.iran, "--foreign", i.foreign];
+    push(args, "--interface", i.iface);
+    push(args, "--foreign-interface", i.foreignIface);
+    push(args, "--subnet", i.subnet);
+    push(args, "--mtu", i.mtu);
+    push(args, "--ttl", i.ttl);
+    push(args, "--key", i.key);
+    if (i.noStart) args.push("--no-start");
+    if (i.noFirewall) args.push("--no-firewall");
+    args.push("-y");
+    return {
+      id: "mtunnel.create",
+      args,
+      summary: `ایجاد تونل چندسروری ${i.name} (${i.iran} → ${i.foreign})`,
+    };
+  },
+
+  multiTunnelOp(name: string, op: "start" | "stop" | "restart" | "test"): CliAction {
+    return { id: `mtunnel.${op}`, args: ["mtunnel", op, name], summary: `${op} تونل ${name}` };
+  },
+
+  deleteMultiTunnel(name: string): CliAction {
+    return { id: "mtunnel.delete", args: ["mtunnel", "delete", name, "-y"], summary: `حذف تونل ${name}` };
+  },
+
+  deployMultiTunnel(name: string): CliAction {
+    return { id: "mtunnel.deploy", args: ["mtunnel", "deploy", name, "-y"], summary: `اجرای سمت خارجی ${name}` };
   },
 
   /* ---------------- Panel-side helpers ---------------- */

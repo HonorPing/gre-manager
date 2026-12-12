@@ -18,16 +18,42 @@ interface Tunnel {
   ttl: number;
   key?: number | null;
   created_at?: string;
-  live: { service: string; iface: string };
+  schema_version?: number;
+  server_iran?: string;
+  server_foreign?: string;
+  interface_foreign?: string;
+  managed_locally?: boolean;
+  live: { service: string; iface: string; iface_foreign?: string | null };
+}
+
+interface ServerOption {
+  id: string;
+  role: "iran" | "foreign";
+  public_ip: string;
+  ssh_enabled?: boolean;
 }
 
 const emptyForm = { name: "", remote_ip: "", local_ip: "", subnet: "", mtu: "", ttl: "" };
+const emptyMulti = {
+  name: "",
+  iran: "",
+  foreign: "",
+  interface: "",
+  foreign_interface: "",
+  subnet: "",
+  mtu: "",
+  ttl: "",
+};
 
 export function TunnelsPage({ jobs }: { jobs: JobController }) {
   const { t } = useI18n();
   const list = useAsync(() => api.get<Tunnel[]>("/api/tunnels"), []);
+  const servers = useAsync(() => api.get<ServerOption[]>("/api/servers"), []);
   const [creating, setCreating] = useState(false);
+  const [mode, setMode] = useState<"simple" | "multi">("multi");
   const [form, setForm] = useState({ ...emptyForm });
+  const [multi, setMulti] = useState({ ...emptyMulti });
+  const [serverFilter, setServerFilter] = useState("");
   const [editing, setEditing] = useState<Tunnel | null>(null);
   const [editForm, setEditForm] = useState({ remote_ip: "", mtu: "", ttl: "", key: "" });
   const [removing, setRemoving] = useState<Tunnel | null>(null);
@@ -35,6 +61,9 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [params, setParams] = useSearchParams();
+
+  const iranServers = (servers.data ?? []).filter((s) => s.role === "iran");
+  const foreignServers = (servers.data ?? []).filter((s) => s.role === "foreign");
 
   // The dashboard's "new tunnel" button lands here with ?new=1.
   useEffect(() => {
@@ -53,12 +82,43 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
   const ipError =
     form.remote_ip && !/^(\d{1,3}\.){3}\d{1,3}$/.test(form.remote_ip.trim()) ? t("invalid_ip") : "";
 
-  const reload = () => list.reload();
+  const reload = () => {
+    list.reload();
+    servers.reload();
+  };
+
+  const visible = (list.data ?? []).filter((tn) => {
+    if (!serverFilter) return true;
+    return tn.server_iran === serverFilter || tn.server_foreign === serverFilter;
+  });
+
+  const multiNameError =
+    multi.name && !/^[a-z][a-z0-9-]{1,19}$/.test(multi.name) ? t("name_rule") : "";
 
   const create = async () => {
     setBusy(true);
     setError(null);
     try {
+      if (mode === "multi") {
+        const job = await jobs.start(
+          `${t("new_multi_tunnel")}: ${multi.name}`,
+          api.post("/api/mtunnels", {
+            name: multi.name,
+            iran: multi.iran,
+            foreign: multi.foreign,
+            ...(multi.interface ? { interface: multi.interface } : {}),
+            ...(multi.foreign_interface ? { foreign_interface: multi.foreign_interface } : {}),
+            ...(multi.subnet ? { subnet: multi.subnet } : {}),
+            ...(multi.mtu ? { mtu: Number(multi.mtu) } : {}),
+            ...(multi.ttl ? { ttl: Number(multi.ttl) } : {}),
+          }),
+          reload,
+        );
+        if (!job) return;
+        setCreating(false);
+        setMulti({ ...emptyMulti });
+        return;
+      }
       const job = await jobs.start(
         `${t("add_tunnel")}: ${form.name}`,
         api.post("/api/tunnels", {
@@ -109,7 +169,10 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
   const remove = async () => {
     if (!removing) return;
     try {
-      const job = await jobs.start(`${t("delete")}: ${removing.name}`, api.del(`/api/tunnels/${removing.name}`), reload);
+      const path = removing.server_foreign
+        ? `/api/mtunnels/${removing.name}`
+        : `/api/tunnels/${removing.name}`;
+      const job = await jobs.start(`${t("delete")}: ${removing.name}`, api.del(path), reload);
       if (!job) return;
       setRemoving(null);
     } catch (e) {
@@ -129,7 +192,11 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
     }
   };
 
-  const renderActions = (tn: Tunnel) => (
+  const renderActions = (tn: Tunnel) => {
+    const multi = Boolean(tn.server_foreign);
+    const opBase = multi ? `/api/mtunnels/${tn.name}` : `/api/tunnels/${tn.name}`;
+    const foreignServer = (servers.data ?? []).find((s) => s.id === tn.server_foreign);
+    return (
     <div className="flex flex-wrap gap-1">
       {(["start", "stop", "restart", "test"] as const).map((op) => (
         <button
@@ -138,11 +205,24 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
           className="btn-icon !h-8 !w-8"
           title={t(op)}
           aria-label={`${t(op)}: ${tn.name}`}
-          onClick={() => void jobs.start(`${t(op)}: ${tn.name}`, api.post(`/api/tunnels/${tn.name}/${op}`), reload)}
+          onClick={() => void jobs.start(`${t(op)}: ${tn.name}`, api.post(`${opBase}/${op}`), reload)}
         >
           <Icon name={op === "test" ? "diagnostics" : op === "restart" ? "refresh" : op === "stop" ? "stop" : "tunnel"} size={14} />
         </button>
       ))}
+      {multi && foreignServer?.ssh_enabled ? (
+        <button
+          type="button"
+          className="btn-icon !h-8 !w-8"
+          title={t("deploy_foreign")}
+          aria-label={`${t("deploy_foreign")}: ${tn.name}`}
+          onClick={() =>
+            void jobs.start(`${t("deploy_foreign")}: ${tn.name}`, api.post(`${opBase}/deploy`, {}), reload)
+          }
+        >
+          <Icon name="upload" size={14} />
+        </button>
+      ) : null}
       <button
         type="button"
         className="btn-icon !h-8 !w-8"
@@ -179,7 +259,8 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
         <Icon name="trash" size={14} />
       </button>
     </div>
-  );
+    );
+  };
 
   const stateOf = (tn: Tunnel) => ({
     serviceBad: tn.live.service !== "active",
@@ -193,7 +274,7 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
           <p className="eyebrow">{t("nav_group_ops")}</p>
           <h1 className="mt-1 text-xl font-semibold text-slate-100">{t("nav_tunnels")}</h1>
           <p className="mt-1 text-sm text-slate-400">
-            <span className="tabular-nums">{list.data?.length ?? 0}</span> {t("tunnels_count")}
+            <span className="tabular-nums">{visible.length}</span> {t("tunnels_count")}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -208,6 +289,27 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
       </header>
 
       {error ? <ErrorBox message={error} /> : null}
+
+      {(servers.data ?? []).length ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-xs text-slate-500" htmlFor="server-filter">
+            {t("filter_by_server")}
+          </label>
+          <select
+            id="server-filter"
+            className="field max-w-[14rem]"
+            value={serverFilter}
+            onChange={(e) => setServerFilter(e.target.value)}
+          >
+            <option value="">{t("all_servers")}</option>
+            {(servers.data ?? []).map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.id} ({s.role === "iran" ? t("server_role_iran") : t("server_role_foreign")})
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
 
       <section className="card overflow-hidden">
         {list.loading ? (
@@ -236,6 +338,8 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
               <thead>
                 <tr>
                   <th>{t("name")}</th>
+                  <th>{t("tunnel_iran_server")}</th>
+                  <th>{t("tunnel_foreign_server")}</th>
                   <th>{t("interface")}</th>
                   <th>{t("subnet")}</th>
                   <th>{t("remote_ip")}</th>
@@ -246,12 +350,19 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
                 </tr>
               </thead>
               <tbody>
-                {list.data.map((tn) => {
+                {visible.map((tn) => {
                   const { serviceBad, ifaceBad } = stateOf(tn);
                   return (
                     <tr key={tn.name}>
                       <td className="font-medium text-slate-100">{tn.name}</td>
-                      <td className="mono text-slate-400">{tn.interface}</td>
+                      <td className="mono text-slate-400">{tn.server_iran ?? "—"}</td>
+                      <td className="mono text-slate-400">{tn.server_foreign ?? "—"}</td>
+                      <td className="mono text-slate-400">
+                        {tn.interface}
+                        {tn.interface_foreign ? (
+                          <span className="text-slate-600"> / {tn.interface_foreign}</span>
+                        ) : null}
+                      </td>
                       <td className="mono text-slate-400">{tn.subnet}</td>
                       <td className="mono text-slate-300" dir="ltr">
                         {tn.remote_public_ip}
@@ -280,7 +391,7 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
           </div>
 
           <ul className="divide-y divide-white/[0.06] md:hidden">
-            {list.data.map((tn) => {
+            {visible.map((tn) => {
               const { serviceBad, ifaceBad } = stateOf(tn);
               return (
                 <li key={tn.name} className="p-3">
@@ -329,7 +440,7 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
 
       <Modal
         open={creating}
-        title={t("add_tunnel")}
+        title={mode === "multi" ? t("new_multi_tunnel") : t("add_tunnel")}
         onClose={() => setCreating(false)}
         footer={
           <>
@@ -340,7 +451,12 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
               type="button"
               className="btn-primary"
               onClick={create}
-              disabled={busy || !form.name || !form.remote_ip || Boolean(nameError) || Boolean(ipError)}
+              disabled={
+                busy ||
+                (mode === "multi"
+                  ? !multi.name || !multi.iran || !multi.foreign || Boolean(multiNameError)
+                  : !form.name || !form.remote_ip || Boolean(nameError) || Boolean(ipError))
+              }
             >
               {busy ? <Spinner small /> : null}
               {t("create")}
@@ -348,6 +464,118 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
           </>
         }
       >
+        <div className="mb-3 inline-flex rounded-lg border border-white/10 p-0.5" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "multi"}
+            className={`rounded-md px-3 py-1 text-xs ${mode === "multi" ? "bg-white/10 text-slate-100" : "text-slate-400"}`}
+            onClick={() => setMode("multi")}
+          >
+            {t("new_multi_tunnel")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "simple"}
+            className={`rounded-md px-3 py-1 text-xs ${mode === "simple" ? "bg-white/10 text-slate-100" : "text-slate-400"}`}
+            onClick={() => setMode("simple")}
+          >
+            {t("simple_tunnel")}
+          </button>
+        </div>
+
+        {mode === "multi" ? (
+          <>
+            {!(iranServers.length && foreignServers.length) ? (
+              <p className="mb-3 rounded-lg border border-signal-warn/30 bg-signal-warn/5 p-2 text-xs text-signal-warn">
+                {t("no_servers")}
+              </p>
+            ) : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t("name")} hint="gre-de" error={multiNameError || undefined}>
+                <input
+                  className="field mono"
+                  dir="ltr"
+                  autoComplete="off"
+                  value={multi.name}
+                  onChange={(e) => setMulti({ ...multi, name: e.target.value.trim() })}
+                />
+              </Field>
+              <Field label={t("subnet")} hint={t("optional")}>
+                <input
+                  className="field mono"
+                  dir="ltr"
+                  placeholder="10.10.0.0/30"
+                  value={multi.subnet}
+                  onChange={(e) => setMulti({ ...multi, subnet: e.target.value.trim() })}
+                />
+              </Field>
+              <Field label={t("tunnel_iran_server")}>
+                <select
+                  className="field"
+                  value={multi.iran}
+                  onChange={(e) => setMulti({ ...multi, iran: e.target.value })}
+                >
+                  <option value="">—</option>
+                  {iranServers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.id} · {s.public_ip}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={t("tunnel_foreign_server")}>
+                <select
+                  className="field"
+                  value={multi.foreign}
+                  onChange={(e) => setMulti({ ...multi, foreign: e.target.value })}
+                >
+                  <option value="">—</option>
+                  {foreignServers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.id} · {s.public_ip}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={t("interface")} hint={t("auto_if_empty")}>
+                <input
+                  className="field mono"
+                  dir="ltr"
+                  value={multi.interface}
+                  onChange={(e) => setMulti({ ...multi, interface: e.target.value.trim() })}
+                />
+              </Field>
+              <Field label={t("tunnel_foreign_iface")} hint={t("auto_if_empty")}>
+                <input
+                  className="field mono"
+                  dir="ltr"
+                  value={multi.foreign_interface}
+                  onChange={(e) => setMulti({ ...multi, foreign_interface: e.target.value.trim() })}
+                />
+              </Field>
+              <Field label={t("mtu")} hint="1390">
+                <input
+                  className="field mono"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={multi.mtu}
+                  onChange={(e) => setMulti({ ...multi, mtu: e.target.value.trim() })}
+                />
+              </Field>
+              <Field label={t("ttl")} hint="64">
+                <input
+                  className="field mono"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={multi.ttl}
+                  onChange={(e) => setMulti({ ...multi, ttl: e.target.value.trim() })}
+                />
+              </Field>
+            </div>
+          </>
+        ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t("name")} hint="gre-de, gre-fr" error={nameError || undefined}>
             <input
@@ -381,6 +609,7 @@ export function TunnelsPage({ jobs }: { jobs: JobController }) {
             <input className="field mono" value={form.ttl} onChange={(e) => setForm({ ...form, ttl: e.target.value })} />
           </Field>
         </div>
+        )}
       </Modal>
 
       <Modal

@@ -13,6 +13,8 @@ const GROUPS: Array<{ title: "nav_group_ops" | "nav_group_xray" | "nav_group_sys
     items: [
       { to: "/", key: "nav_dashboard", icon: "dashboard" },
       { to: "/tunnels", key: "nav_tunnels", icon: "tunnel" },
+      { to: "/servers", key: "nav_servers", icon: "server" },
+      { to: "/topology", key: "nav_topology", icon: "topology" },
     ],
   },
   {

@@ -150,6 +150,117 @@ paths:
       summary: آمار داشبورد (تونل‌ها، پنل‌ها، اینباندها، mapping)
       responses:
         "200": { description: OK }
+  /api/servers:
+    get:
+      tags: [inventory]
+      summary: فهرست سرورهای ایران/خارج (همان رکوردهای CLI)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Server" } }
+    post:
+      tags: [actions]
+      summary: ثبت سرور (Job)
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServerCreate" }
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+        "200": { description: پاسخ تکراری idempotent }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/servers/{id}:
+    get:
+      tags: [inventory]
+      summary: جزئیات یک سرور و تونل‌هایش
+      parameters: [{ $ref: "#/components/parameters/ServerId" }]
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [actions]
+      summary: ویرایش سرور (Job)
+      parameters: [{ $ref: "#/components/parameters/ServerId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServerUpdate" }
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [actions]
+      summary: حذف سرور (Job)
+      parameters: [{ $ref: "#/components/parameters/ServerId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/servers/{id}/probe:
+    post:
+      tags: [actions]
+      summary: بررسی وضعیت سرور (Job)
+      parameters: [{ $ref: "#/components/parameters/ServerId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/topology:
+    get:
+      tags: [inventory]
+      summary: نقشه سرورها و تونل‌ها
+      responses:
+        "200": { description: OK }
+  /api/mtunnels:
+    post:
+      tags: [actions]
+      summary: ساخت تونل چندسروری (Job)
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MultiTunnelCreate" }
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+        "200": { description: پاسخ تکراری idempotent }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/mtunnels/{name}:
+    delete:
+      tags: [actions]
+      summary: حذف تونل چندسروری (Job)
+      parameters: [{ $ref: "#/components/parameters/Name" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/mtunnels/{name}/{op}:
+    post:
+      tags: [actions]
+      summary: start/stop/restart/test یک تونل چندسروری (Job)
+      parameters: [{ $ref: "#/components/parameters/Name" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/mtunnels/{name}/deploy:
+    post:
+      tags: [actions]
+      summary: اجرای سمت خارجی روی سرور خارجی از طریق SSH (Job)
+      parameters: [{ $ref: "#/components/parameters/Name" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/tunnels:
     get:
       tags: [inventory]
@@ -556,6 +667,11 @@ components:
       in: header
       required: false
       schema: { type: string, maxLength: 128 }
+    ServerId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,19}$" }
   responses:
     Job:
       description: Job در صف قرار گرفت
@@ -614,6 +730,63 @@ components:
         ttl: { type: integer }
         key: { type: [integer, "null"] }
         status: { type: string }
+    Server:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { type: string, enum: [iran, foreign] }
+        public_ip: { type: string }
+        os: { type: string, nullable: true }
+        os_version: { type: string, nullable: true }
+        status: { type: string }
+        ssh: { type: object }
+        ssh_enabled: { type: boolean }
+        local: { type: boolean }
+        tunnels: { type: integer }
+        notes: { type: string }
+    ServerCreate:
+      type: object
+      required: [id, role, public_ip]
+      additionalProperties: false
+      properties:
+        id: { type: string, maxLength: 20 }
+        role: { type: string, enum: [iran, foreign] }
+        public_ip: { type: string }
+        alias: { type: string, maxLength: 60 }
+        notes: { type: string, maxLength: 300 }
+        ssh_host: { type: string }
+        ssh_port: { type: integer, minimum: 1, maximum: 65535 }
+        ssh_user: { type: string }
+        ssh_key: { type: string }
+    ServerUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        public_ip: { type: string }
+        alias: { type: string, maxLength: 60 }
+        notes: { type: string, maxLength: 300 }
+        ssh_enabled: { type: boolean }
+        ssh_host: { type: string }
+        ssh_port: { type: integer, minimum: 1, maximum: 65535 }
+        ssh_user: { type: string }
+        ssh_key: { type: string }
+    MultiTunnelCreate:
+      type: object
+      required: [name, iran, foreign]
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 20 }
+        iran: { type: string }
+        foreign: { type: string }
+        interface: { type: string, maxLength: 15 }
+        foreign_interface: { type: string, maxLength: 15 }
+        subnet: { type: string }
+        mtu: { type: integer, minimum: 576, maximum: 9000 }
+        ttl: { type: integer, minimum: 1, maximum: 255 }
+        key: { type: integer, minimum: 1 }
+        start: { type: boolean, default: true }
+        firewall: { type: boolean, default: true }
     TunnelCreate:
       type: object
       required: [name, remote_ip]

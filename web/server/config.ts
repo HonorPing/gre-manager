@@ -17,6 +17,7 @@ const GM_ETC = env("GM_ETC", "/etc/gre-manager");
 export const paths = {
   etc: GM_ETC,
   tunnels: path.join(GM_ETC, "tunnels"),
+  servers: path.join(GM_ETC, "servers"),
   xui: path.join(GM_ETC, "xui"),
   panels: path.join(GM_ETC, "xui", "panels"),
   inbounds: path.join(GM_ETC, "xui", "inbounds"),

@@ -8,6 +8,7 @@ import { effectiveConfig, ifaceState, redactPanel, store, unitStates } from "../
 import { z } from "zod";
 
 const nameParam = z.object({ name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/) });
+const serverParam = z.object({ id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/) });
 
 function readTrim(file: string): string | null {
   try {
@@ -58,6 +59,9 @@ export async function registerInventoryRoutes(app: FastifyInstance): Promise<voi
         counts: {
           tunnels: tunnels.length,
           tunnels_up: [...units.entries()].filter(([, s]) => s.active === "active").length,
+          servers: (await store.listServers()).length,
+          servers_iran: (await store.listServers()).filter((s) => s.role === "iran").length,
+          servers_foreign: (await store.listServers()).filter((s) => s.role === "foreign").length,
           panels: panels.length,
           inbounds: inbounds.length,
           outbounds: outbounds.length,
@@ -78,9 +82,77 @@ export async function registerInventoryRoutes(app: FastifyInstance): Promise<voi
         live: {
           service: units.get(`gre-${t.name}.service`)?.active ?? "unknown",
           iface: ifaceState(t.interface),
+          iface_foreign: t.interface_foreign ? ifaceState(t.interface_foreign) : null,
         },
         defaults: { mtu: cfg.mtu, ttl: cfg.ttl },
       })),
+    };
+  });
+
+  /* ---------- سرورها و توپولوژی (همان فایل‌های CLI) ---------- */
+
+  const serverSummary = async () => {
+    const servers = await store.listServers();
+    const tunnels = await store.listTunnels();
+    return servers.map((s) => {
+      const id = s.id ?? s.name;
+      const attached = tunnels.filter((t) => t.server_iran === id || t.server_foreign === id);
+      const isLocal = tunnels.some((t) => t.server_iran === id && t.managed_locally !== false);
+      return {
+        ...s,
+        id,
+        tunnels: attached.length,
+        tunnels_up: attached.filter((t) => t.status === "active").length,
+        local: isLocal || s.status === "local",
+        ssh_enabled: Boolean(s.ssh?.enabled),
+      };
+    });
+  };
+
+  app.get("/api/servers", async () => {
+    const servers = await serverSummary();
+    servers.sort((a, b) => (a.role === b.role ? a.id.localeCompare(b.id) : a.role === "iran" ? -1 : 1));
+    return { data: servers, meta: { count: servers.length } };
+  });
+
+  app.get("/api/servers/:id", async (req) => {
+    const { id } = serverParam.parse(req.params);
+    const servers = await serverSummary();
+    const found = servers.find((s) => s.id === id);
+    if (!found) throw errors.notFound(`سرور ${id}`);
+    const tunnels = (await store.listTunnels()).filter(
+      (t) => t.server_iran === id || t.server_foreign === id,
+    );
+    return { data: { ...found, tunnels_detail: tunnels } };
+  });
+
+  app.get("/api/topology", async () => {
+    const servers = await store.listServers();
+    const tunnels = await store.listTunnels();
+    const ids = new Set(servers.map((s) => s.id ?? s.name));
+    const edges = tunnels.map((t) => ({
+      tunnel: t.name,
+      iran: t.server_iran ?? null,
+      foreign: t.server_foreign ?? null,
+      subnet: t.subnet ?? null,
+      status: t.status ?? "unknown",
+      service: t.interface ? ifaceState(t.interface) : null,
+      managed_locally: t.managed_locally !== false,
+    }));
+    const orphan_edges = edges.filter((e) => e.iran && e.foreign && (!ids.has(e.iran) || !ids.has(e.foreign)));
+    return {
+      data: {
+        servers: servers.map((s) => ({
+          id: s.id ?? s.name,
+          name: s.name,
+          role: s.role,
+          public_ip: s.public_ip,
+          status: s.status ?? "unknown",
+          os: s.os ?? null,
+        })),
+        tunnels: edges,
+        orphans: orphan_edges.length,
+      },
     };
   });
 
@@ -154,12 +226,13 @@ export async function registerInventoryRoutes(app: FastifyInstance): Promise<voi
   });
 
   app.get("/api/overview", async () => {
-    const [tunnels, panels, inbounds, outbounds, mappings, cfg] = await Promise.all([
+    const [tunnels, panels, inbounds, outbounds, mappings, servers, cfg] = await Promise.all([
       store.listTunnels(),
       store.listPanels(),
       store.listInbounds(),
       store.listOutbounds(),
       store.listMappings(),
+      store.listServers(),
       effectiveConfig(),
     ]);
     const units = await unitStates(tunnels.map((t) => `gre-${t.name}.service`));
@@ -178,6 +251,9 @@ export async function registerInventoryRoutes(app: FastifyInstance): Promise<voi
           vless: inbounds.filter((r) => String(r.protocol ?? r.kind ?? "").includes("vless")).length,
           outbounds: outbounds.length,
           mappings: mappings.length,
+          servers: servers.length,
+          servers_iran: servers.filter((s) => s.role === "iran").length,
+          servers_foreign: servers.filter((s) => s.role === "foreign").length,
         },
         tunnels: tunnels.map((t) => ({
           name: t.name,
