@@ -9,16 +9,19 @@ ETC_DIR=${ETC_DIR:-/etc/gre-manager}
 LOG_DIR=${LOG_DIR:-/var/log/gre-manager}
 ASSUME_YES=0
 SKIP_DEPS=0
+WITH_WEB=0
 
 for arg in "$@"; do
     case $arg in
         -y|--yes) ASSUME_YES=1 ;;
         --no-deps) SKIP_DEPS=1 ;;
+        --with-web) WITH_WEB=1 ;;
         -h|--help)
             cat <<'EOF'
 نصب GRE Tunnel Manager
   -y, --yes     بدون پرسش
   --no-deps     نصب پیش‌نیازها انجام نشود
+  --with-web    وب‌پنل هم نصب و راه‌اندازی شود (به Node.js 20+ نیاز دارد)
 EOF
             exit 0 ;;
     esac
@@ -76,6 +79,12 @@ install_files() {
     if [[ -f "$SRC_DIR/README.md" ]]; then
         cp -a "$SRC_DIR/README.md" "$tmp/"
     fi
+    # منبع وب‌پنل همراه CLI نصب می‌شود تا «gre-manager web install» در دسترس باشد
+    if [[ -d "$SRC_DIR/web" ]]; then
+        mkdir -p "$tmp/web"
+        tar -C "$SRC_DIR/web" --exclude=./node_modules --exclude=./dist -cf - . 2>/dev/null | \
+            tar -C "$tmp/web" -xf - || die "کپی منبع وب‌پنل ناموفق بود."
+    fi
     chmod +x "$tmp/gre-manager" "$tmp/install.sh" "$tmp/update.sh" "$tmp/uninstall.sh" "$tmp/remote-install.sh"
     chmod -R go-w "$tmp"
 
@@ -122,6 +131,15 @@ main() {
     install_files
     init_config
     verify_install
+    if (( WITH_WEB )); then
+        say "==> نصب وب‌پنل"
+        if [[ -f $LIB_DIR/web/install.sh ]]; then
+            APP_DIR=${WEB_APP_DIR:-/opt/gre-manager/web} bash "$LIB_DIR/web/install.sh" install || \
+                warn "نصب وب‌پنل ناموفق بود؛ CLI سالم است. بعداً: sudo gre-manager web install"
+        else
+            warn "منبع وب‌پنل در بسته نیست؛ از نصب وب صرف‌نظر شد."
+        fi
+    fi
 
     say ""
     ok "نصب کامل شد."

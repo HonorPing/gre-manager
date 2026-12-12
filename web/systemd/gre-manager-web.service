@@ -1,0 +1,32 @@
+[Unit]
+Description=GRE Tunnel Manager Web Panel
+Documentation=https://github.com/HonorPing/gre-manager
+After=network-online.target
+Wants=network-online.target
+# The panel drives gre-manager, which needs root for ip/iptables/systemd.
+ConditionPathExists=/opt/gre-manager/web/dist/server/index.js
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/gre-manager/web
+Environment=NODE_ENV=production
+Environment=GM_WEB_HOST=127.0.0.1
+Environment=GM_WEB_PORT=8787
+EnvironmentFile=-/etc/gre-manager/web/service.env
+ExecStart=/usr/bin/node /opt/gre-manager/web/dist/server/index.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+# Only the web state directory and the CLI data directory are writable,
+# everything else the panel touches it reaches through gre-manager.
+ReadWritePaths=/etc/gre-manager /var/log/gre-manager /run
+NoNewPrivileges=false
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

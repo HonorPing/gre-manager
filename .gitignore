@@ -2,3 +2,7 @@
 *.log
 *.bak
 *.prev
+
+# Web panel: dependencies and build output are produced on the server
+web/node_modules/
+web/dist/

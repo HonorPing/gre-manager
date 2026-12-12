@@ -26,7 +26,7 @@ for f in \
     modules/xui/api.sh modules/xui/panel.sh modules/xui/tunnel.sh \
     modules/xui/vless.sh modules/xui/outbound.sh modules/xui/routing.sh \
     modules/xui/mapping.sh modules/xui/diagnostics.sh \
-    modules/settings.sh modules/menu.sh
+    modules/settings.sh modules/web.sh modules/menu.sh
 do
     if [[ -r "$GM_HOME/$f" ]]; then
         # shellcheck disable=SC1090
@@ -63,6 +63,7 @@ GRE Tunnel Manager v$GM_VERSION — مدیریت تونل GRE و X-UI
   restore <id>             بازیابی پشتیبان
   logs [n]                 نمایش لاگ
   settings                 نمایش/تغییر تنظیمات
+  web <sub>                وب‌پنل: install|start|stop|status|logs|passwd|nginx|update|uninstall
   version                  نسخه
   update                   به‌روزرسانی نصب
   uninstall                حذف نصب
@@ -165,6 +166,7 @@ cmd_dispatch() {
         restore) backup_restore "${1-}" ;;
         logs) log_show "${1:-50}" ;;
         settings) ensure_dirs; settings_show ;;
+        web) web_dispatch "$@" ;;
         # --- دستورات داخلی برای systemd ---
         internal-up)
             need_root

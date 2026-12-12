@@ -1,0 +1,630 @@
+openapi: 3.1.0
+info:
+  title: GRE Tunnel Manager - Web Panel API
+  version: 1.0.0
+  description: |
+    لایه HTTP روی هسته CLI موجود (gre-manager). هیچ داده‌ای در دیتابیس جداگانه
+    ذخیره نمی‌شود: همه خواندن/نوشتن‌ها از فایل‌های JSON خود CLI در `$GM_ETC`
+    انجام می‌شود و هر عملیات تغییردهنده همان دستور CLI را اجرا می‌کند.
+
+    قواعد مشترک:
+    - احراز هویت: کوکی نشست `gm_session` (HttpOnly, SameSite=Strict, Secure در حالت HTTPS).
+    - CSRF: هر درخواست غیر GET باید هدر `x-csrf-token` برابر مقدار `csrf_token` از
+      `GET /api/auth/session` داشته باشد؛ Origin هم بررسی می‌شود.
+    - خطاها: `{ "error": { "code", "message", "details", "request_id" } }`.
+    - عملیات طولانی به‌صورت Job (202) برمی‌گردد؛ پیشرفت با SSE.
+    - درخواست‌های نوشتن می‌توانند هدر `Idempotency-Key` داشته باشند (۲۴ ساعت،
+      پاسخ تکراری 200 با همان job).
+servers:
+  - url: http://127.0.0.1:8787
+    description: پیش‌فرض - فقط localhost
+security:
+  - cookieAuth: []
+tags:
+  - name: auth
+  - name: inventory
+  - name: actions
+  - name: jobs
+  - name: ops
+paths:
+  /healthz:
+    get:
+      summary: بررسی سلامت (بدون احراز هویت)
+      security: []
+      responses:
+        "200": { description: سالم }
+  /api/health:
+    get:
+      tags: [ops]
+      summary: بررسی سلامت با شناسه درخواست
+      security: []
+      responses:
+        "200": { description: سالم }
+  /api/auth/session:
+    get:
+      tags: [auth]
+      summary: وضعیت نشست جاری + توکن CSRF
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    oneOf:
+                      - type: object
+                        properties:
+                          authenticated: { const: false }
+                          setup_required: { type: boolean }
+                      - type: object
+                        properties:
+                          authenticated: { const: true }
+                          username: { type: string }
+                          csrf_token: { type: string }
+                          expires_at: { type: string, format: date-time }
+  /api/auth/login:
+    post:
+      tags: [auth]
+      summary: ورود (محدودیت ۶ تلاش در ۵ دقیقه، قفل ۱۲ ساعته)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                username: { type: string, default: admin }
+                password: { type: string }
+      responses:
+        "200": { description: ورود موفق؛ کوکی نشست ست می‌شود }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/auth/setup:
+    post:
+      tags: [auth]
+      summary: ایجاد اولین رمز مدیر با توکن راه‌اندازی یک‌بارمصرف
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setup_token, password]
+              properties:
+                setup_token: { type: string, description: محتوای فایل setup.token }
+                username: { type: string, default: admin }
+                password: { type: string, minLength: 10 }
+      responses:
+        "200": { description: رمز تنظیم شد }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/auth/logout:
+    post:
+      tags: [auth]
+      summary: خروج و ابطال نشست
+      responses:
+        "200": { description: OK }
+  /api/auth/password:
+    post:
+      tags: [auth]
+      summary: تغییر رمز (نیازمند رمز فعلی)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current, password]
+              properties:
+                current: { type: string }
+                password: { type: string, minLength: 10 }
+      responses:
+        "200": { description: انجام شد }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/auth/sessions:
+    get:
+      tags: [auth]
+      summary: فهرست نشست‌های فعال
+      responses:
+        "200": { description: OK }
+  /api/auth/sessions/revoke:
+    post:
+      tags: [auth]
+      summary: ابطال یک نشست دیگر
+      responses:
+        "200": { description: OK }
+  /api/system/info:
+    get:
+      tags: [inventory]
+      summary: اطلاعات سیستم، نسخه CLI و وضعیت سرویس‌ها
+      responses:
+        "200": { description: OK }
+  /api/overview:
+    get:
+      tags: [inventory]
+      summary: آمار داشبورد (تونل‌ها، پنل‌ها، اینباندها، mapping)
+      responses:
+        "200": { description: OK }
+  /api/tunnels:
+    get:
+      tags: [inventory]
+      summary: فهرست تونل‌های GRE
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Tunnel" } }
+    post:
+      tags: [actions]
+      summary: ساخت تونل GRE (Job)
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TunnelCreate" }
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+        "200": { description: پاسخ تکراری idempotent }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/tunnels/{name}:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    get:
+      tags: [inventory]
+      summary: یک تونل
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [actions]
+      summary: ویرایش تونل (Job)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remote_ip: { type: string }
+                mtu: { type: integer }
+                ttl: { type: integer }
+                key: { type: [integer, "null"] }
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+    delete:
+      tags: [actions]
+      summary: حذف تونل (Job)
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+  /api/tunnels/{name}/{op}:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+      - name: op
+        in: path
+        required: true
+        schema: { type: string, enum: [start, stop, restart, test] }
+    post:
+      tags: [actions]
+      summary: شروع/توقف/ری‌استارت/تست تونل (Job)
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+  /api/tunnels/{name}/remote-script:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    post:
+      tags: [actions]
+      summary: تولید اسکریپت سمت سرور مقابل (خروجی متنی، بدون Job)
+      responses:
+        "200": { description: اسکریپت bash }
+  /api/panels:
+    get:
+      tags: [inventory]
+      summary: فهرست پنل‌های 3x-ui (رمزها پاک‌سازی می‌شوند)
+      responses:
+        "200": { description: OK }
+    post:
+      tags: [actions]
+      summary: افزودن پنل (Job)
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, host]
+              properties:
+                name: { type: string }
+                host: { type: string }
+                port: { type: integer }
+                base_path: { type: string }
+                scheme: { type: string, enum: [http, https] }
+                username: { type: string }
+                password: { type: string }
+                api_token: { type: string }
+                insecure: { type: boolean }
+                role: { type: string, enum: [iran, foreign] }
+                public_ip: { type: string }
+                gre_tunnel: { type: string }
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+  /api/panels/{name}:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    get:
+      tags: [inventory]
+      summary: یک پنل
+      responses:
+        "200": { description: OK }
+    patch:
+      tags: [actions]
+      summary: ویرایش پنل (Job)
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+    delete:
+      tags: [actions]
+      summary: حذف پنل (Job)
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+  /api/panels/{name}/test:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    post:
+      tags: [actions]
+      summary: تست اتصال پنل (Job)
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+  /api/panels/{name}/inbounds:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    post:
+      tags: [actions]
+      summary: همگام‌سازی اینباندهای پنل با CLI
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+  /api/inbounds:
+    get:
+      tags: [inventory]
+      summary: فهرست اینباندهای ثبت‌شده
+      responses:
+        "200": { description: OK }
+    post:
+      tags: [actions]
+      summary: ثبت اینباند در پنل (Job)
+      responses:
+        "202": { $ref: "#/components/responses/Job" }
+  /api/inbounds/{name}:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    get:
+      tags: [inventory]
+      summary: یک اینباند
+      responses: { "200": { description: OK } }
+    patch:
+      tags: [actions]
+      summary: ویرایش اینباند (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+    delete:
+      tags: [actions]
+      summary: حذف اینباند (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/vless:
+    get:
+      tags: [inventory]
+      summary: فهرست کاربران/اینباندهای VLESS
+      responses: { "200": { description: OK } }
+    post:
+      tags: [actions]
+      summary: ساخت VLESS (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/vless/{name}:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    get:
+      tags: [inventory]
+      summary: یک VLESS
+      responses: { "200": { description: OK } }
+    delete:
+      tags: [actions]
+      summary: حذف VLESS (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/vless/{name}/link:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    post:
+      tags: [actions]
+      summary: تولید لینک اتصال/QR (خروجی متنی)
+      responses: { "200": { description: لینک vless:// } }
+  /api/outbounds:
+    get:
+      tags: [inventory]
+      summary: فهرست outboundهای Xray
+      responses: { "200": { description: OK } }
+    post:
+      tags: [actions]
+      summary: ساخت outbound (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/outbounds/{name}:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    get:
+      tags: [inventory]
+      summary: یک outbound
+      responses: { "200": { description: OK } }
+    delete:
+      tags: [actions]
+      summary: حذف outbound (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/routing/add:
+    post:
+      tags: [actions]
+      summary: افزودن قانون routing (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/routing/delete:
+    post:
+      tags: [actions]
+      summary: حذف قانون routing (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/routing/destination:
+    post:
+      tags: [actions]
+      summary: تغییر مقصد پیش‌فرض routing (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/routing/list:
+    post:
+      tags: [inventory]
+      summary: خواندن قانون‌های routing از پنل
+      responses: { "200": { description: OK } }
+  /api/routing/check:
+    post:
+      tags: [inventory]
+      summary: بررسی مقصد یک دامنه از مسیر تونل
+      responses: { "200": { description: OK } }
+  /api/mappings:
+    get:
+      tags: [inventory]
+      summary: فهرست mapping پورت‌ها
+      responses: { "200": { description: OK } }
+    post:
+      tags: [actions]
+      summary: ساخت mapping (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/mappings/{name}:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    get:
+      tags: [inventory]
+      summary: یک mapping
+      responses: { "200": { description: OK } }
+    delete:
+      tags: [actions]
+      summary: حذف mapping (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/mappings/{name}/test:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    post:
+      tags: [actions]
+      summary: تست یک mapping (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/mappings/test-all:
+    post:
+      tags: [actions]
+      summary: تست همه mappingها (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/diagnostics/tunnel/{name}:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    post:
+      tags: [actions]
+      summary: تشخیص تونل (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/diagnostics/tunnels:
+    post:
+      tags: [actions]
+      summary: تشخیص همه تونل‌ها (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/diagnostics/panel/{name}:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    post:
+      tags: [actions]
+      summary: تشخیص پنل (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/diagnostics/system:
+    post:
+      tags: [actions]
+      summary: تشخیص سیستم (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/backups:
+    get:
+      tags: [ops]
+      summary: فهرست بکاپ‌ها
+      responses: { "200": { description: OK } }
+    post:
+      tags: [actions]
+      summary: ساخت بکاپ (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/backups/restore:
+    post:
+      tags: [actions]
+      summary: بازگردانی بکاپ (Job؛ نام فایل بکاپ در بدنه)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/backups/{name}/download:
+    parameters: [{ $ref: "#/components/parameters/Name" }]
+    get:
+      tags: [ops]
+      summary: دانلود فایل بکاپ
+      responses:
+        "200":
+          description: فایل tar.gz
+          content: { application/gzip: { schema: { type: string, format: binary } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/logs:
+    get:
+      tags: [ops]
+      summary: خواندن لاگ CLI
+      parameters:
+        - name: file
+          in: query
+          schema: { type: string }
+        - name: lines
+          in: query
+          schema: { type: integer, default: 200, maximum: 2000 }
+      responses: { "200": { description: OK } }
+  /api/settings:
+    get:
+      tags: [ops]
+      summary: خواندن تنظیمات CLI (config.json) و تنظیمات وب
+      responses: { "200": { description: OK } }
+    patch:
+      tags: [ops]
+      summary: تغییر تنظیمات (تحت flock همان قفل CLI)
+      responses:
+        "200": { description: OK }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/web/status:
+    get:
+      tags: [ops]
+      summary: وضعیت سرویس وب و به‌روزرسانی موجود
+      responses: { "200": { description: OK } }
+  /api/web/update:
+    post:
+      tags: [actions]
+      summary: به‌روزرسانی پنل (Job)
+      responses: { "202": { $ref: "#/components/responses/Job" } }
+  /api/jobs:
+    get:
+      tags: [jobs]
+      summary: فهرست Jobها
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, maximum: 200 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [queued, running, done, failed, canceled] }
+      responses: { "200": { description: OK } }
+  /api/jobs/{id}:
+    parameters: [{ $ref: "#/components/parameters/JobId" }]
+    get:
+      tags: [jobs]
+      summary: جزئیات Job با مراحل
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/jobs/{id}/log:
+    parameters: [{ $ref: "#/components/parameters/JobId" }]
+    get:
+      tags: [jobs]
+      summary: لاگ متنی Job
+      parameters:
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0 }
+      responses: { "200": { description: OK } }
+  /api/jobs/{id}/events:
+    parameters: [{ $ref: "#/components/parameters/JobId" }]
+    get:
+      tags: [jobs]
+      summary: جریان زنده SSE (step, output, done)
+      responses:
+        "200":
+          description: text/event-stream
+          content: { text/event-stream: { schema: { type: string } } }
+  /api/jobs/{id}/cancel:
+    parameters: [{ $ref: "#/components/parameters/JobId" }]
+    post:
+      tags: [jobs]
+      summary: لغو Job در صف یا در حال اجرا
+      responses: { "200": { description: OK } }
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: gm_session
+  parameters:
+    Name:
+      name: name
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*$" }
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, maxLength: 128 }
+  responses:
+    Job:
+      description: Job در صف قرار گرفت
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data:
+                type: object
+                properties:
+                  job: { $ref: "#/components/schemas/Job" }
+    Error:
+      description: خطای ساختاریافته
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [validation_failed, not_found, conflict, unauthorized, csrf_failed, rate_limited] }
+            message: { type: string }
+            details: {}
+            request_id: { type: string }
+    Job:
+      type: object
+      description: رکورد Job؛ پیشرفت زنده از روی رویدادهای SSE می‌آید
+      properties:
+        id: { type: string, format: uuid }
+        action: { type: string }
+        summary: { type: string }
+        args: { type: array, items: { type: string } }
+        status: { type: string, enum: [queued, running, succeeded, failed, cancelled] }
+        exit_code: { type: [integer, "null"] }
+        error: { type: [string, "null"] }
+        actor: { type: string }
+        label: { type: string }
+        result: { type: object }
+        created_at: { type: integer }
+        started_at: { type: [integer, "null"] }
+        finished_at: { type: [integer, "null"] }
+    Tunnel:
+      type: object
+      properties:
+        name: { type: string }
+        remote_ip: { type: string }
+        local_ip: { type: string }
+        subnet: { type: string }
+        mtu: { type: integer }
+        ttl: { type: integer }
+        key: { type: [integer, "null"] }
+        status: { type: string }
+    TunnelCreate:
+      type: object
+      required: [name, remote_ip]
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 32 }
+        remote_ip: { type: string }
+        local_ip: { type: string }
+        subnet: { type: string }
+        mtu: { type: integer, minimum: 576, maximum: 9000 }
+        ttl: { type: integer, minimum: 1, maximum: 255 }
+        key: { type: integer, minimum: 0 }
+        no_start: { type: boolean }
+        no_firewall: { type: boolean }
