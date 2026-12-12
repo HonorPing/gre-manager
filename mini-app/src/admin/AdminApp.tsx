@@ -60,6 +60,7 @@ type Settings = {
 };
 
 const money = (n: number, currency = "تومان") => `${new Intl.NumberFormat("fa-IR").format(Math.round(n))} ${currency}`;
+const faInt = new Intl.NumberFormat("fa-IR");
 
 export function AdminApp() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
@@ -286,7 +287,7 @@ function ProductsPanel({ token, onError }: { token: string; onError: (m: string 
                 {p.name} {p.active ? "" : <span className="text-[11px] text-ink-700">(غیرفعال)</span>}
               </p>
               <p className="num mt-0.5 text-[11px] text-ink-500">
-                هر گیگ {money(p.price_per_gb)} · {p.min_gb}–{p.max_gb} گیگ · {p.days_options.join(" / ")} روز
+                هر گیگ {money(p.price_per_gb)} · {faInt.format(p.min_gb)}–{faInt.format(p.max_gb)} گیگ · {p.days_options.map((d) => faInt.format(d)).join(" / ")} روز
               </p>
             </div>
             <div className="flex gap-2">
