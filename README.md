@@ -31,6 +31,8 @@ Xray از نسخه 25.8.3 پروتکل `dokodemo-door` را با نام `tunnel`
 git clone https://github.com/HonorPing/gre-manager.git /tmp/gre-manager && sudo bash /tmp/gre-manager/install.sh
 ```
 
+مخزن خصوصی است؛ هنگام clone نام کاربری گیت‌هاب و یک Personal Access Token (با دسترسی `repo`) را به‌عنوان رمز وارد کنید. اگر `gh` نصب است: `gh repo clone HonorPing/gre-manager /tmp/gre-manager`.
+
 اگر نسخه‌ای قدیمی نصب است، همین دستور آن را به‌روزرسانی می‌کند. پس از نصب:
 
 ```bash
