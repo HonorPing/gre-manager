@@ -16,6 +16,7 @@ const ADMIN_SECRET = process.env.HP_ADMIN_SECRET ?? randomBytes(24).toString("he
 const DEV_AUTH = process.env.HP_DEV_AUTH === "1";
 
 const store = new FileStore(DATA_DIR);
+const faNum = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 });
 const now = () => new Date().toISOString();
 const id = (prefix: string) => `${prefix}_${randomUUID().slice(0, 8)}`;
 
@@ -171,7 +172,7 @@ route("POST", "/api/orders/:oid/pay", "app", ({ req, body }, [oid]) => {
       kind: "purchase",
       amount: -order.total,
       balance_after: after,
-      note: `خرید ${order.volume_gb} گیگ / ${order.days} روز`,
+      note: `خرید ${faNum.format(order.volume_gb)} گیگ / ${faNum.format(order.days)} روز`,
       order_id: order.id,
       created_at: now(),
     };

@@ -2,6 +2,17 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 const TOKEN_KEY = "hp.admin.token";
 
+/**
+ * The API contract for admin calls: a missing, expired or insufficient token is
+ * answered with a client-auth status. Anything else (network, validation, server
+ * error) keeps the session and is reported to the operator instead.
+ */
+const AUTH_FAILURE_STATUS = new Set([401, 403]);
+
+function isAuthFailure(err: ApiError): boolean {
+  return AUTH_FAILURE_STATUS.has(err.status);
+}
+
 type ApiError = { status: number; message: string };
 
 async function call<T>(path: string, init?: { method?: string; body?: unknown; token?: string | null }): Promise<T> {
@@ -62,9 +73,12 @@ export function AdminApp() {
 
   useEffect(() => {
     if (!token) return;
-    call<Stats>("/api/admin/stats", { token }).catch((err: ApiError) => {
-      if (err.status === 401) logout();
-    });
+    call<Stats>("/api/admin/stats", { token })
+      .then(() => setError(null))
+      .catch((err: ApiError) => {
+        if (isAuthFailure(err)) logout();
+        else setError(err.message);
+      });
   }, [token, logout]);
 
   if (!token) {
