@@ -219,9 +219,12 @@ init_admin() {
         set_admin_password "$PASSWORD"
         return 0
     fi
-    warn "رمز مدیر تنظیم نشده است."
-    hint "توکن راه‌اندازی یک‌بارمصرف در $WEB_ETC_DIR/setup.token ساخته می‌شود؛ یا همین حالا:"
-    hint "  sudo gre-manager web passwd"
+    PASSWORD=$(head -c 18 /dev/urandom | base64 | tr '+/' 'Aa' | tr -d '=' | cut -c1-16)
+    set_admin_password "$PASSWORD"
+    ok "رمز مدیر ساخته شد (فقط همین یک بار نمایش داده می‌شود):"
+    say "    کاربر: $PASSWORD_USER"
+    say "    رمز:   $PASSWORD"
+    hint "آن را جایی ذخیره کنید؛ تغییر بعدی: sudo gre-manager web passwd"
 }
 
 do_install() {
